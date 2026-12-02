@@ -2375,6 +2375,12 @@ impl Window {
             .set_background_appearance(background_appearance);
     }
 
+    /// Pins the native title bar to light or dark so it matches an app theme
+    /// that differs from the system one; `None` follows the system again.
+    pub fn set_titlebar_appearance(&self, appearance: Option<WindowAppearance>) {
+        self.platform_window.set_titlebar_appearance(appearance);
+    }
+
     /// Mark the window as dirty at the platform level.
     pub fn set_window_edited(&mut self, edited: bool) {
         self.platform_window.set_edited(edited);

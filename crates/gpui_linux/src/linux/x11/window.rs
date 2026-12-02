@@ -82,6 +82,7 @@ x11rb::atom_manager! {
         _GTK_SHOW_WINDOW_MENU,
         _GTK_FRAME_EXTENTS,
         _GTK_EDGE_CONSTRAINTS,
+        _GTK_THEME_VARIANT,
         _NET_CLIENT_LIST_STACKING,
     }
 }
@@ -1562,6 +1563,30 @@ impl PlatformWindow for X11Window {
 
     fn background_appearance(&self) -> WindowBackgroundAppearance {
         self.0.state.borrow().background_appearance
+    }
+
+    fn set_titlebar_appearance(&self, appearance: Option<WindowAppearance>) {
+        // GTK-aware window managers (Metacity, xfwm4, older Mutter) pick the
+        // frame variant from this property; an empty value follows the system.
+        // GNOME 46's Mutter frames ignore it.
+        let variant: &[u8] = match appearance {
+            Some(WindowAppearance::Dark | WindowAppearance::VibrantDark) => b"dark",
+            Some(WindowAppearance::Light | WindowAppearance::VibrantLight) => b"light",
+            None => b"",
+        };
+        let state = self.0.state.borrow();
+        check_reply(
+            || "X11 ChangeProperty8 on _GTK_THEME_VARIANT failed.",
+            self.0.xcb.change_property8(
+                xproto::PropMode::REPLACE,
+                self.0.x_window,
+                state.atoms._GTK_THEME_VARIANT,
+                state.atoms.UTF8_STRING,
+                variant,
+            ),
+        )
+        .log_err();
+        xcb_flush(&self.0.xcb);
     }
 
     fn is_subpixel_rendering_supported(&self) -> bool {

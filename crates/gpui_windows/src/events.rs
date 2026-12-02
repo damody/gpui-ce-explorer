@@ -1185,7 +1185,13 @@ impl WindowsWindowInner {
 
                     callback();
                     self.state.callbacks.appearance_changed.set(Some(callback));
-                    configure_dwm_dark_mode(handle, new_appearance);
+                    configure_dwm_dark_mode(
+                        handle,
+                        self.state
+                            .titlebar_appearance
+                            .get()
+                            .unwrap_or(new_appearance),
+                    );
                 }
             }
         }

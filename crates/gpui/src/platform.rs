@@ -651,6 +651,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn background_appearance(&self) -> WindowBackgroundAppearance;
     fn set_title(&mut self, title: &str);
     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance);
+    /// Pins the native title bar to light or dark (`None` follows the system).
+    /// Platforms whose title bar the app does not control ignore it.
+    fn set_titlebar_appearance(&self, _appearance: Option<WindowAppearance>) {}
     fn minimize(&self);
     fn zoom(&self);
     fn toggle_fullscreen(&self);

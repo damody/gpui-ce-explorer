@@ -59,6 +59,8 @@ pub struct WindowsWindowState {
     pub border_offset: WindowBorderOffset,
     pub appearance: Cell<WindowAppearance>,
     pub background_appearance: Cell<WindowBackgroundAppearance>,
+    /// Title bar override from `set_titlebar_appearance`; `None` follows `appearance`.
+    pub titlebar_appearance: Cell<Option<WindowAppearance>>,
     pub scale_factor: Cell<f32>,
     pub restore_from_minimized: Cell<Option<Box<dyn FnMut(RequestFrameOptions)>>>,
 
@@ -181,6 +183,7 @@ impl WindowsWindowState {
             border_offset,
             appearance: Cell::new(appearance),
             background_appearance: Cell::new(WindowBackgroundAppearance::Opaque),
+            titlebar_appearance: Cell::new(None),
             scale_factor: Cell::new(scale_factor),
             restore_from_minimized: Cell::new(restore_from_minimized),
             min_size,
@@ -897,6 +900,14 @@ impl PlatformWindow for WindowsWindow {
         unsafe { SetWindowTextW(self.0.hwnd, &HSTRING::from(title)) }
             .inspect_err(|e| log::error!("Set title failed: {e}"))
             .ok();
+    }
+
+    fn set_titlebar_appearance(&self, appearance: Option<WindowAppearance>) {
+        self.state.titlebar_appearance.set(appearance);
+        configure_dwm_dark_mode(
+            self.0.hwnd,
+            appearance.unwrap_or(self.state.appearance.get()),
+        );
     }
 
     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {
