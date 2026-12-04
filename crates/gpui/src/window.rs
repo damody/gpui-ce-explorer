@@ -1028,6 +1028,9 @@ pub struct Window {
     pub(crate) focus_lost_listeners: SubscriberSet<(), AnyObserver>,
     default_prevented: bool,
     mouse_position: Point<Pixels>,
+    /// UI zoom on top of the display's scale factor (1.0 = none): everything, text and layout,
+    /// is drawn `zoom` times larger and the window's logical size shrinks by the same factor.
+    zoom: f32,
     mouse_hit_test: HitTest,
     modifiers: Modifiers,
     capslock: Capslock,
@@ -1728,6 +1731,7 @@ impl Window {
             focus_lost_listeners: SubscriberSet::new(),
             default_prevented: true,
             mouse_position,
+            zoom: 1.0,
             mouse_hit_test: HitTest::default(),
             modifiers,
             capslock,
@@ -2241,8 +2245,7 @@ impl Window {
     /// the platform window, then notifies observers. Normally called automatically
     /// by the platform's resize callback, but exposed publicly for test infrastructure.
     pub fn bounds_changed(&mut self, cx: &mut App) {
-        self.scale_factor = self.platform_window.scale_factor();
-        self.viewport_size = self.platform_window.content_size();
+        self.apply_platform_metrics();
         self.display_id = self.platform_window.display().map(|display| display.id());
 
         self.refresh();
@@ -2295,6 +2298,96 @@ impl Window {
         self.appearance
     }
 
+    /// The scale factor and logical size from the platform window, with the UI zoom applied.
+    fn apply_platform_metrics(&mut self) {
+        self.scale_factor = self.platform_window.scale_factor() * self.zoom;
+        let content = self.platform_window.content_size();
+        self.viewport_size = size(content.width / self.zoom, content.height / self.zoom);
+    }
+
+    /// The UI zoom (1.0 = none), see [`Window::set_zoom_factor`].
+    pub fn zoom_factor(&self) -> f32 {
+        self.zoom
+    }
+
+    /// Zooms the whole UI, like a browser's page zoom: text and layout are drawn `zoom` times
+    /// larger (0.5–3.0) on top of the display's scale factor, and the window's logical size,
+    /// the mouse positions and the IME bounds are converted to match, so nothing overlaps.
+    pub fn set_zoom_factor(&mut self, zoom: f32) {
+        let zoom = if zoom.is_finite() {
+            zoom.clamp(0.5, 3.0)
+        } else {
+            1.0
+        };
+        if (zoom - self.zoom).abs() < f32::EPSILON {
+            return;
+        }
+        let ratio = self.zoom / zoom;
+        self.mouse_position = point(self.mouse_position.x * ratio, self.mouse_position.y * ratio);
+        self.zoom = zoom;
+        self.apply_platform_metrics();
+        self.refresh();
+    }
+
+    /// A platform input's positions in this window's zoomed logical pixels.
+    fn unzoom_input(&self, event: PlatformInput) -> PlatformInput {
+        let zoom = self.zoom;
+        if zoom == 1.0 {
+            return event;
+        }
+        let at = |p: Point<Pixels>| point(p.x / zoom, p.y / zoom);
+        match event {
+            PlatformInput::MouseDown(mut e) => {
+                e.position = at(e.position);
+                PlatformInput::MouseDown(e)
+            }
+            PlatformInput::MouseUp(mut e) => {
+                e.position = at(e.position);
+                PlatformInput::MouseUp(e)
+            }
+            PlatformInput::MouseMove(mut e) => {
+                e.position = at(e.position);
+                PlatformInput::MouseMove(e)
+            }
+            PlatformInput::MousePressure(mut e) => {
+                e.position = at(e.position);
+                PlatformInput::MousePressure(e)
+            }
+            PlatformInput::MouseExited(mut e) => {
+                e.position = at(e.position);
+                PlatformInput::MouseExited(e)
+            }
+            PlatformInput::ScrollWheel(mut e) => {
+                e.position = at(e.position);
+                if let ScrollDelta::Pixels(delta) = e.delta {
+                    e.delta = ScrollDelta::Pixels(at(delta));
+                }
+                PlatformInput::ScrollWheel(e)
+            }
+            PlatformInput::Pinch(mut e) => {
+                e.position = at(e.position);
+                PlatformInput::Pinch(e)
+            }
+            PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }) => {
+                PlatformInput::FileDrop(FileDropEvent::Entered {
+                    position: at(position),
+                    paths,
+                })
+            }
+            PlatformInput::FileDrop(FileDropEvent::Pending { position }) => {
+                PlatformInput::FileDrop(FileDropEvent::Pending {
+                    position: at(position),
+                })
+            }
+            PlatformInput::FileDrop(FileDropEvent::Submit { position }) => {
+                PlatformInput::FileDrop(FileDropEvent::Submit {
+                    position: at(position),
+                })
+            }
+            other => other,
+        }
+    }
+
     /// Returns the size of the drawable area within the window.
     pub fn viewport_size(&self) -> Size<Pixels> {
         self.viewport_size
@@ -2327,7 +2420,8 @@ impl Window {
 
     /// Opens the native title bar context menu, useful when implementing client side decorations (Wayland and X11)
     pub fn show_window_menu(&self, position: Point<Pixels>) {
-        self.platform_window.show_window_menu(position)
+        self.platform_window
+            .show_window_menu(point(position.x * self.zoom, position.y * self.zoom))
     }
 
     /// Handle window movement for Linux and macOS.
@@ -4828,6 +4922,7 @@ impl Window {
         // Handlers may set this to true by calling `prevent_default`.
         self.default_prevented = false;
 
+        let event = self.unzoom_input(event);
         let event = match event {
             // Track the mouse position with our own state, since accessing the platform
             // API for the mouse position can only occur on the main thread.
