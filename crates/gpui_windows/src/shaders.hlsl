@@ -180,7 +180,7 @@ float4 hsla_to_rgba(Hsla hsla) {
 }
 
 // Converts a sRGB color to the Oklab color space.
-// Reference: https://bottosson.github.io/posts/oklab/#converting-from-linear-srgb-to-oklab
+// Reference: Bjorn Ottosson, "A perceptual color space for image processing" (Oklab), converting from linear sRGB
 float4 srgb_to_oklab(float4 color) {
     // Convert non-linear sRGB to linear sRGB
     color = float4(srgb_to_linear(color.rgb), color.a);

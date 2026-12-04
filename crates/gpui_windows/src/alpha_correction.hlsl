@@ -1,4 +1,4 @@
-// Adapted from https://github.com/microsoft/terminal/blob/1283c0f5b99a2961673249fa77c6b986efb5086c/src/renderer/atlas/dwrite.hlsl
+// Adapted from Windows Terminal's src/renderer/atlas/dwrite.hlsl (commit 1283c0f5)
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 

@@ -28,7 +28,7 @@ fn heat_map_color(value: f32, minValue: f32, maxValue: f32, position: vec2<f32>)
 
 */
 
-// Contrast and gamma correction adapted from https://github.com/microsoft/terminal/blob/1283c0f5b99a2961673249fa77c6b986efb5086c/src/renderer/atlas/dwrite.hlsl
+// Contrast and gamma correction adapted from Windows Terminal's src/renderer/atlas/dwrite.hlsl (commit 1283c0f5)
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 fn color_brightness(color: vec3<f32>) -> f32 {
@@ -274,7 +274,7 @@ fn hsla_to_rgba(hsla: Hsla) -> vec4<f32> {
 }
 
 /// Convert a linear sRGB to Oklab space.
-/// Reference: https://bottosson.github.io/posts/oklab/#converting-from-linear-srgb-to-oklab
+/// Reference: Bjorn Ottosson, "A perceptual color space for image processing" (Oklab), converting from linear sRGB
 fn linear_srgb_to_oklab(color: vec4<f32>) -> vec4<f32> {
 	let l = 0.4122214708 * color.r + 0.5363325363 * color.g + 0.0514459929 * color.b;
 	let m = 0.2119034982 * color.r + 0.6806995451 * color.g + 0.1073969566 * color.b;
