@@ -1023,7 +1023,10 @@ mod tests {
         let mut layout = make_layout(glyphs);
         layout.width = px(50.);
         let boundaries = layout.compute_wrap_boundaries(text, px(35.), None);
-        assert_eq!(boundaries[0].glyph_ix, 2, "「（」is not left at the line end");
+        assert_eq!(
+            boundaries[0].glyph_ix, 2,
+            "「（」is not left at the line end"
+        );
     }
 
     #[test]
