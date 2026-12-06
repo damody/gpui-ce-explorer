@@ -69,8 +69,14 @@ impl LineWrapper {
                                 last_candidate_width = width;
                             }
                         } else {
-                            // CJK may not be space separated, e.g.: `Hello world你好世界`
-                            if c != ' ' && first_non_whitespace_ix.is_some() {
+                            // CJK may not be space separated, e.g.: `Hello world你好世界`.
+                            // Line-start rules (kinsoku): no break before closing
+                            // punctuation (`，` `。` `）` `).`) or after an opening bracket.
+                            if c != ' '
+                                && first_non_whitespace_ix.is_some()
+                                && !Self::is_closing_punctuation(c)
+                                && !Self::is_opening_bracket(prev_c)
+                            {
                                 last_candidate_ix = ix;
                                 last_candidate_width = width;
                             }
@@ -394,6 +400,27 @@ impl LineWrapper {
         matches!(c, '⋯')
     }
 
+    /// Punctuation a line must not start with (CJK line-start rules, and their ASCII
+    /// forms): a break is never put before it.
+    pub(crate) fn is_closing_punctuation(c: char) -> bool {
+        matches!(
+            c,
+            ',' | '.' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '%' | '"'
+                | '，' | '。' | '、' | '；' | '：' | '！' | '？' | '）' | '］' | '｝' | '」' | '』'
+                | '》' | '〉' | '】' | '〕' | '〗' | '〙' | '”' | '’' | '…' | '‥' | '・' | '·'
+                | '％' | 'ー' | '～'
+        )
+    }
+
+    /// Brackets a line must not end with: a break is never put right after one.
+    pub(crate) fn is_opening_bracket(c: char) -> bool {
+        matches!(
+            c,
+            '(' | '[' | '{' | '（' | '［' | '｛' | '「' | '『' | '《' | '〈' | '【' | '〔' | '〖'
+                | '〘' | '“' | '‘'
+        )
+    }
+
     #[inline(always)]
     fn width_for_char(&mut self, c: char) -> Pixels {
         if (c as u32) < 128 {
@@ -554,6 +581,42 @@ mod tests {
                 ..Default::default()
             })
             .collect()
+    }
+
+    #[test]
+    fn test_wrap_line_keeps_closing_punctuation_off_line_starts() {
+        let mut wrapper = build_wrapper();
+        let text = "或模擬手機，並完成執行緒監控";
+        let boundaries = wrapper
+            .wrap_line(&[LineFragment::text(text)], px(72.))
+            .collect::<Vec<_>>();
+        assert!(!boundaries.is_empty());
+        for boundary in &boundaries {
+            let next = text[boundary.ix..].chars().next().unwrap();
+            assert!(next != '，', "a line starts with ，: {boundaries:?}");
+        }
+        // ASCII: `traced).` keeps `).` on the line of `traced`.
+        // (Wider than `traced).`: a word longer than the line breaks anywhere.)
+        let text = "does not use adb or traced).";
+        for width in [px(120.), px(150.), px(200.), px(250.)] {
+            let boundaries = wrapper
+                .wrap_line(&[LineFragment::text(text)], width)
+                .collect::<Vec<_>>();
+            for boundary in &boundaries {
+                let next = text[boundary.ix..].chars().next().unwrap();
+                assert!(next != ')' && next != '.', "{width:?}: a line starts with {next}");
+            }
+        }
+        for boundary in wrapper.wrap_line(&[LineFragment::text(text)], px(400.)) {
+            let next = text[boundary.ix..].chars().next().unwrap();
+            assert!(next != ')' && next != '.', "a line starts with {next}");
+        }
+        // No break right after an opening bracket.
+        let text = "說明（系統呼叫、參數、路徑、錯誤）";
+        for boundary in wrapper.wrap_line(&[LineFragment::text(text)], px(48.)) {
+            let before = text[..boundary.ix].chars().last().unwrap();
+            assert!(before != '（', "a line ends with （");
+        }
     }
 
     #[test]
