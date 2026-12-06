@@ -170,7 +170,12 @@ impl LineLayout {
                     last_candidate_x = x;
                 }
             } else {
-                if ch != ' ' && first_non_whitespace_ix.is_some() {
+                // The same line-start rules (kinsoku) as `LineWrapper::wrap_line`.
+                if ch != ' '
+                    && first_non_whitespace_ix.is_some()
+                    && !LineWrapper::is_closing_punctuation(ch)
+                    && !LineWrapper::is_opening_bracket(prev_ch)
+                {
                     last_candidate_ix = Some(boundary);
                     last_candidate_x = x;
                 }
@@ -991,6 +996,34 @@ mod tests {
             .iter()
             .map(|g| f32::from(g.position.x))
             .collect()
+    }
+
+    /// Paragraph wrapping (`compute_wrap_boundaries`) keeps the line-start rules of
+    /// `LineWrapper::wrap_line`: `，` stays with the character before it.
+    #[test]
+    fn test_wrap_boundaries_keep_closing_punctuation_off_line_starts() {
+        let text = "停止目前操作，並完成";
+        let glyphs = text
+            .char_indices()
+            .enumerate()
+            .map(|(n, (index, _))| glyph_at(n as f32 * 10., index))
+            .collect();
+        let mut layout = make_layout(glyphs);
+        layout.width = px(100.);
+        layout.len = text.len();
+        let boundaries = layout.compute_wrap_boundaries(text, px(60.), None);
+        assert_eq!(boundaries[0].glyph_ix, 5, "「作，」moves down together");
+
+        let text = "目前（操作";
+        let glyphs = text
+            .char_indices()
+            .enumerate()
+            .map(|(n, (index, _))| glyph_at(n as f32 * 10., index))
+            .collect();
+        let mut layout = make_layout(glyphs);
+        layout.width = px(50.);
+        let boundaries = layout.compute_wrap_boundaries(text, px(35.), None);
+        assert_eq!(boundaries[0].glyph_ix, 2, "「（」is not left at the line end");
     }
 
     #[test]
