@@ -403,22 +403,14 @@ impl LineWrapper {
     /// Punctuation a line must not start with (CJK line-start rules, and their ASCII
     /// forms): a break is never put before it.
     pub(crate) fn is_closing_punctuation(c: char) -> bool {
-        matches!(
-            c,
-            ',' | '.' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '%' | '"'
-                | '，' | '。' | '、' | '；' | '：' | '！' | '？' | '）' | '］' | '｝' | '」' | '』'
-                | '》' | '〉' | '】' | '〕' | '〗' | '〙' | '”' | '’' | '…' | '‥' | '・' | '·'
-                | '％' | 'ー' | '～'
-        )
+        const CLOSING: &str = ",.;:!?)]}%\"，。、；：！？）］｝」』》〉】〕〗〙”’…‥・·％ー～";
+        CLOSING.contains(c)
     }
 
     /// Brackets a line must not end with: a break is never put right after one.
     pub(crate) fn is_opening_bracket(c: char) -> bool {
-        matches!(
-            c,
-            '(' | '[' | '{' | '（' | '［' | '｛' | '「' | '『' | '《' | '〈' | '【' | '〔' | '〖'
-                | '〘' | '“' | '‘'
-        )
+        const OPENING: &str = "([{（［｛「『《〈【〔〖〘“‘";
+        OPENING.contains(c)
     }
 
     #[inline(always)]
@@ -604,7 +596,10 @@ mod tests {
                 .collect::<Vec<_>>();
             for boundary in &boundaries {
                 let next = text[boundary.ix..].chars().next().unwrap();
-                assert!(next != ')' && next != '.', "{width:?}: a line starts with {next}");
+                assert!(
+                    next != ')' && next != '.',
+                    "{width:?}: a line starts with {next}"
+                );
             }
         }
         for boundary in wrapper.wrap_line(&[LineFragment::text(text)], px(400.)) {
