@@ -69,8 +69,14 @@ impl LineWrapper {
                                 last_candidate_width = width;
                             }
                         } else {
-                            // CJK may not be space separated, e.g.: `Hello world你好世界`
-                            if c != ' ' && first_non_whitespace_ix.is_some() {
+                            // CJK may not be space separated, e.g.: `Hello world你好世界`,
+                            // but a line does not start with closing punctuation nor end
+                            // with an opening bracket (kinsoku: `（例）`, `範例：`).
+                            if c != ' '
+                                && first_non_whitespace_ix.is_some()
+                                && !Self::is_no_line_start(c)
+                                && !Self::is_no_line_end(prev_c)
+                            {
                                 last_candidate_ix = ix;
                                 last_candidate_width = width;
                             }
@@ -359,6 +365,24 @@ impl LineWrapper {
         (text, Cow::Borrowed(runs))
     }
 
+    /// Punctuation a wrapped line should not start with (CJK closing marks and the
+    /// ASCII closers that follow CJK text).
+    fn is_no_line_start(c: char) -> bool {
+        matches!(
+            c,
+            '，' | '。' | '、' | '：' | '；' | '！' | '？' | '）' | '」' | '』' | '】' | '》'
+                | '〉' | '〕' | '…' | '・' | '·' | ')' | ']' | '}'
+        )
+    }
+
+    /// Brackets a wrapped line should not end with.
+    fn is_no_line_end(c: char) -> bool {
+        matches!(
+            c,
+            '（' | '「' | '『' | '【' | '《' | '〈' | '〔' | '(' | '[' | '{'
+        )
+    }
+
     /// Any character in this list should be treated as a word character,
     /// meaning it can be part of a word that should not be wrapped.
     pub(crate) fn is_word_char(c: char) -> bool {
@@ -554,6 +578,26 @@ mod tests {
                 ..Default::default()
             })
             .collect()
+    }
+
+    #[test]
+    fn test_wrap_line_keeps_cjk_punctuation_attached() {
+        let mut wrapper = build_wrapper();
+        let text = "延遲連線追蹤來源（遊戲用戶端、伺服器）與錄製器：範例：一二三四五六七八九十。";
+        for width in [40., 56., 72., 88., 104.] {
+            for boundary in wrapper.wrap_line(&[LineFragment::text(text)], px(width)) {
+                let starts = text[boundary.ix..].chars().next().unwrap();
+                let ends = text[..boundary.ix].chars().last().unwrap();
+                assert!(
+                    !LineWrapper::is_no_line_start(starts),
+                    "a line starts with {starts:?} at width {width}"
+                );
+                assert!(
+                    !LineWrapper::is_no_line_end(ends),
+                    "a line ends with {ends:?} at width {width}"
+                );
+            }
+        }
     }
 
     #[test]
