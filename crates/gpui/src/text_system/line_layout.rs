@@ -170,7 +170,13 @@ impl LineLayout {
                     last_candidate_x = x;
                 }
             } else {
-                if ch != ' ' && first_non_whitespace_ix.is_some() {
+                // Kinsoku as in `LineWrapper::wrap_line`: no closing punctuation at a
+                // line's start, no opening bracket at its end.
+                if ch != ' '
+                    && first_non_whitespace_ix.is_some()
+                    && !LineWrapper::is_no_line_start(ch)
+                    && !LineWrapper::is_no_line_end(prev_ch)
+                {
                     last_candidate_ix = Some(boundary);
                     last_candidate_x = x;
                 }
@@ -1074,5 +1080,43 @@ mod tests {
 
         let positions = glyph_x_positions(&layout);
         assert_eq!(positions, vec![0.5, 0.5]);
+    }
+
+    #[test]
+    fn test_wrap_boundaries_keep_cjk_punctuation_attached() {
+        // A word wider than the line is cut anywhere: the long one only where it fits.
+        for (text, widths) in [
+            (
+                "與追蹤錄製器（遊戲用戶端、伺服器）與處理器：範例：一二三四五六七八九十。",
+                40..200,
+            ),
+            (
+                "其他 UE 程式）與處理器。範例：default,counter,task（預設=cpu,gpu）。",
+                240..480,
+            ),
+        ] {
+            let glyphs = text
+                .char_indices()
+                .enumerate()
+                .map(|(i, (index, _))| glyph_at(i as f32 * 10., index))
+                .collect();
+            let mut layout = make_layout(glyphs);
+            layout.width = px(text.chars().count() as f32 * 10.);
+            for width in widths.step_by(5) {
+                for boundary in layout.compute_wrap_boundaries(text, px(width as f32), None) {
+                    let index = layout.runs[0].glyphs[boundary.glyph_ix].index;
+                    let starts = text[index..].chars().next().unwrap();
+                    let ends = text[..index].chars().last().unwrap();
+                    assert!(
+                        !LineWrapper::is_no_line_start(starts),
+                        "a line starts with {starts:?} at width {width}"
+                    );
+                    assert!(
+                        !LineWrapper::is_no_line_end(ends),
+                        "a line ends with {ends:?} at width {width}"
+                    );
+                }
+            }
+        }
     }
 }

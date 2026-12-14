@@ -367,16 +367,33 @@ impl LineWrapper {
 
     /// Punctuation a wrapped line should not start with (CJK closing marks and the
     /// ASCII closers that follow CJK text).
-    fn is_no_line_start(c: char) -> bool {
+    pub(crate) fn is_no_line_start(c: char) -> bool {
         matches!(
             c,
-            '，' | '。' | '、' | '：' | '；' | '！' | '？' | '）' | '」' | '』' | '】' | '》'
-                | '〉' | '〕' | '…' | '・' | '·' | ')' | ']' | '}'
+            '，' | '。'
+                | '、'
+                | '：'
+                | '；'
+                | '！'
+                | '？'
+                | '）'
+                | '」'
+                | '』'
+                | '】'
+                | '》'
+                | '〉'
+                | '〕'
+                | '…'
+                | '・'
+                | '·'
+                | ')'
+                | ']'
+                | '}'
         )
     }
 
     /// Brackets a wrapped line should not end with.
-    fn is_no_line_end(c: char) -> bool {
+    pub(crate) fn is_no_line_end(c: char) -> bool {
         matches!(
             c,
             '（' | '「' | '『' | '【' | '《' | '〈' | '〔' | '(' | '[' | '{'
@@ -584,6 +601,17 @@ mod tests {
     fn test_wrap_line_keeps_cjk_punctuation_attached() {
         let mut wrapper = build_wrapper();
         let text = "延遲連線追蹤來源（遊戲用戶端、伺服器）與錄製器：範例：一二三四五六七八九十。";
+        // Widths where its longest word fits: a word wider than the line is cut anywhere.
+        let channels = "連線時要啟用的通道/預設集清單，以逗號分隔。範例：default,counter,task（預設=cpu,gpu,frame）。";
+        for width in (240..480).step_by(4).map(|w| w as f32) {
+            for boundary in wrapper.wrap_line(&[LineFragment::text(channels)], px(width)) {
+                let starts = channels[boundary.ix..].chars().next().unwrap();
+                assert!(
+                    !LineWrapper::is_no_line_start(starts),
+                    "a line starts with {starts:?} at width {width}"
+                );
+            }
+        }
         for width in [40., 56., 72., 88., 104.] {
             for boundary in wrapper.wrap_line(&[LineFragment::text(text)], px(width)) {
                 let starts = text[boundary.ix..].chars().next().unwrap();
