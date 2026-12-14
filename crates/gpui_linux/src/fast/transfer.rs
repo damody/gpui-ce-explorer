@@ -237,3 +237,22 @@ mod x11 {
             .map(|reply| reply.atom)
     }
 }
+
+/// Paths of an inbound file drag. Wayland and X11 file drags carry no OLE-style effect list, so
+/// the target may both copy and move and picks the effect itself (same volume moves, otherwise
+/// copies). The compositor/XDND action stays Copy so the source never deletes anything.
+pub(crate) fn inbound_drop_paths(
+    paths: smallvec::SmallVec<[std::path::PathBuf; 2]>,
+) -> gpui::ExternalPaths {
+    gpui::ExternalPaths::with_metadata(
+        paths,
+        gpui::ExternalDropMetadata {
+            allowed: gpui::ExternalDropEffects {
+                copy: true,
+                move_item: true,
+                link: false,
+            },
+            ..gpui::ExternalDropMetadata::default()
+        },
+    )
+}

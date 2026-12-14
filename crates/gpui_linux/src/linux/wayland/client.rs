@@ -3001,7 +3001,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                                 data_offer,
                                 drag_window,
                                 position,
-                                gpui::ExternalPaths::new(paths),
+                                crate::fast::transfer::inbound_drop_paths(paths),
                             );
 
                             drop(state);
