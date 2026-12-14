@@ -89,6 +89,10 @@ pub struct EditableTextState {
     history: Option<EditableTextHistory>,
 
     pub(super) layout_data: EditableTextLayoutResult,
+
+    /// Caret geometry last reported to the platform IME, so the candidate window follows the
+    /// caret without requesting a frame on every paint.
+    pub(super) ime_reported: Option<(Bounds<Pixels>, Range<usize>, u16)>,
 }
 
 impl EventEmitter<CaretNotify> for EditableTextState {}
@@ -176,6 +180,7 @@ impl EditableTextState {
             history: Some(EditableTextHistory::default()),
 
             layout_data: EditableTextLayoutResult::default(),
+            ime_reported: None,
         }
     }
 
@@ -775,7 +780,8 @@ impl EntityInputHandler for EditableTextState {
                         line_origin + point(CARET_PIXELS_EPSILON, line_height),
                     ));
                 }
-            } else if line.text_range.contains(&range.start)
+            } else if (line.text_range.contains(&range.start)
+                || range.start == line.text_range.end)
                 && let Some(wrapped) = &line.wrapped_line
             {
                 let local_start = range.start - line.text_range.start;

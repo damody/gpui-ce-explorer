@@ -594,6 +594,21 @@ impl EditableTextElement {
 
         let ime_handler = ElementInputHandler::new(inner_bounds, entity.clone());
         window.handle_input(&prepaint.focus_handle, ime_handler, cx);
+        if prepaint.focus_handle.is_focused(window) {
+            // Platforms that position the IME by push (X11 XIM spot location) only learn
+            // the caret when it is invalidated; report once per caret/layout change.
+            let caret = entity.update(cx, |state, _| {
+                let current = (inner_bounds, state.selected_range(), state.version());
+                (state.ime_reported.as_ref() != Some(&current))
+                    .then(|| state.ime_reported = Some(current))
+                    .is_some()
+            });
+            if caret {
+                window.invalidate_character_coordinates();
+            }
+        } else {
+            entity.update(cx, |state, _| state.ime_reported = None);
+        }
 
         window.on_mouse_event({
             let focus_handle = prepaint.focus_handle.clone();
