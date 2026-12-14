@@ -8,7 +8,10 @@
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
 pub(crate) mod composition;
+pub(crate) mod transfer;
 #[cfg(feature = "x11")]
 pub(crate) mod x11_scale;
+#[cfg(feature = "x11")]
+pub(crate) mod xdnd_source;
 #[cfg(feature = "x11")]
 pub(crate) mod xim;

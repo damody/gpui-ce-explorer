@@ -239,6 +239,7 @@ pub struct X11ClientState {
     pub(crate) clipboard: Clipboard,
     pub(crate) clipboard_item: Option<ClipboardItem>,
     pub(crate) xdnd_state: Xdnd,
+    pub(crate) xdnd_source: Option<crate::fast::xdnd_source::XdndSource>,
 }
 
 #[derive(Clone)]
@@ -554,6 +555,7 @@ impl X11Connection {
                 clipboard,
                 clipboard_item: None,
                 xdnd_state: Xdnd::default(),
+                xdnd_source: Option::<crate::fast::xdnd_source::XdndSource>::None,
             })
         })));
         // From here on, `Drop` removes whatever was registered if a later step fails.
@@ -884,6 +886,9 @@ impl X11Client {
     }
 
     fn handle_event(&self, event: Event) -> Option<()> {
+        if crate::fast::xdnd_source::handle_event(self, &event) {
+            return Some(());
+        }
         match event {
             Event::UnmapNotify(event) => {
                 let mut state = self.0.borrow_mut();

@@ -118,18 +118,18 @@ struct GlobalClipboard {
     server_handle: JoinHandle<()>,
 }
 
-struct XContext {
-    conn: RustConnection,
-    win_id: u32,
+pub(crate) struct XContext {
+    pub(crate) conn: RustConnection,
+    pub(crate) win_id: u32,
 }
 
-struct Inner {
+pub(crate) struct Inner {
     /// The X display every clipboard connection uses.
-    display: String,
+    pub(crate) display: String,
     /// The context for the thread which serves clipboard read
     /// requests coming to us.
-    server: XContext,
-    atoms: Atoms,
+    pub(crate) server: XContext,
+    pub(crate) atoms: Atoms,
 
     clipboard: Selection,
     primary: Selection,
@@ -142,7 +142,7 @@ struct Inner {
 }
 
 impl XContext {
-    fn new(display: &str) -> Result<Self> {
+    pub(crate) fn new(display: &str) -> Result<Self> {
         // create a new connection to an X11 server
         let (conn, screen_num): (RustConnection, _) = RustConnection::connect(Some(display))
             .map_err(|_| {
@@ -196,11 +196,11 @@ struct Selection {
 }
 
 #[derive(Debug, Clone)]
-struct ClipboardData {
-    bytes: Vec<u8>,
+pub(crate) struct ClipboardData {
+    pub(crate) bytes: Vec<u8>,
 
     /// The atom representing the format in which the data is encoded.
-    format: Atom,
+    pub(crate) format: Atom,
 }
 
 enum ReadSelNotifyResult {
@@ -230,7 +230,7 @@ impl Inner {
         })
     }
 
-    fn write(
+    pub(crate) fn write(
         &self,
         data: Vec<ClipboardData>,
         selection: ClipboardKind,
@@ -285,7 +285,7 @@ impl Inner {
     /// `formats` must be a slice of atoms, where each atom represents a target format.
     /// The first format from `formats`, which the clipboard owner supports will be the
     /// format of the return value.
-    fn read(&self, formats: &[Atom], selection: ClipboardKind) -> Result<ClipboardData> {
+    pub(crate) fn read(&self, formats: &[Atom], selection: ClipboardKind) -> Result<ClipboardData> {
         // if we are the current owner, we can get the current clipboard ourselves
         if self.is_owner(selection)? {
             let data = self.selection_of(selection).data.read();
@@ -366,14 +366,14 @@ impl Inner {
         Err(Error::ContentNotAvailable)
     }
 
-    fn parse_formats(bytes: &[u8]) -> Vec<Atom> {
+    pub(crate) fn parse_formats(bytes: &[u8]) -> Vec<Atom> {
         bytes
             .chunks_exact(4)
             .map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
             .collect()
     }
 
-    fn read_single(
+    pub(crate) fn read_single(
         &self,
         reader: &XContext,
         selection: ClipboardKind,
@@ -491,7 +491,7 @@ impl Inner {
         }
     }
 
-    fn is_owner(&self, selection: ClipboardKind) -> Result<bool> {
+    pub(crate) fn is_owner(&self, selection: ClipboardKind) -> Result<bool> {
         let current = self
             .server
             .conn
@@ -504,7 +504,7 @@ impl Inner {
         Ok(current == self.server.win_id)
     }
 
-    fn query_atom_name(&self, atom: x11rb::protocol::xproto::Atom) -> Result<String> {
+    pub(crate) fn query_atom_name(&self, atom: x11rb::protocol::xproto::Atom) -> Result<String> {
         String::from_utf8(
             self.server
                 .conn
@@ -949,7 +949,7 @@ fn serve_requests(context: Arc<Inner>) -> Result<(), Box<dyn std::error::Error>>
 }
 
 pub(crate) struct Clipboard {
-    inner: Arc<Inner>,
+    pub(crate) inner: Arc<Inner>,
 }
 
 impl Clipboard {

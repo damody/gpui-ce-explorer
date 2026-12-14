@@ -39,6 +39,7 @@ pub(crate) mod splice;
 pub(crate) mod stats;
 pub(crate) mod text;
 pub(crate) mod text_style;
+pub(crate) mod transfer;
 
 #[cfg(test)]
 mod tests;

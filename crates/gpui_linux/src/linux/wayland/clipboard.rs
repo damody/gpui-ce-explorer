@@ -22,17 +22,18 @@ pub(crate) const FILE_LIST_MIME_TYPE: &str = "text/uri-list";
 pub(crate) const ALLOWED_TEXT_MIME_TYPES: [&str; 2] = ["text/plain;charset=utf-8", "UTF8_STRING"];
 
 pub(crate) struct Clipboard {
-    connection: Connection,
+    pub(crate) connection: Connection,
     loop_handle: LoopHandle<'static, ()>,
     self_mime: String,
 
     // Internal clipboard
-    contents: Option<ClipboardItem>,
+    pub(crate) contents: Option<ClipboardItem>,
     primary_contents: Option<ClipboardItem>,
 
     // External clipboard
     cached_read: Option<ClipboardItem>,
-    current_offer: Option<DataOffer<WlDataOffer>>,
+    pub(crate) current_offer: Option<DataOffer<WlDataOffer>>,
+    pub(crate) formats: crate::fast::transfer::ClipboardFormats,
     cached_primary_read: Option<ClipboardItem>,
     current_primary_offer: Option<DataOffer<ZwpPrimarySelectionOfferV1>>,
 }
@@ -57,7 +58,7 @@ impl ReceiveData for ZwpPrimarySelectionOfferV1 {
 /// Wrapper for `WlDataOffer` and `ZwpPrimarySelectionOfferV1`, used to help track mime types.
 pub(crate) struct DataOffer<T: ReceiveData> {
     pub inner: T,
-    mime_types: Vec<String>,
+    pub(crate) mime_types: Vec<String>,
 }
 
 impl<T: ReceiveData> DataOffer<T> {
@@ -72,11 +73,11 @@ impl<T: ReceiveData> DataOffer<T> {
         self.mime_types.push(mime_type)
     }
 
-    fn has_mime_type(&self, mime_type: &str) -> bool {
+    pub(crate) fn has_mime_type(&self, mime_type: &str) -> bool {
         self.mime_types.iter().any(|t| t == mime_type)
     }
 
-    fn read_bytes(&self, connection: &Connection, mime_type: &str) -> Option<Vec<u8>> {
+    pub(crate) fn read_bytes(&self, connection: &Connection, mime_type: &str) -> Option<Vec<u8>> {
         let pipe = Pipe::new().unwrap();
         self.inner.receive_data(mime_type.to_string(), unsafe {
             BorrowedFd::borrow_raw(pipe.write.as_raw_fd())
@@ -147,12 +148,14 @@ impl Clipboard {
 
             cached_read: None,
             current_offer: None,
+            formats: crate::fast::transfer::ClipboardFormats::default(),
             cached_primary_read: None,
             current_primary_offer: None,
         }
     }
 
     pub fn set(&mut self, item: ClipboardItem) {
+        crate::fast::transfer::ClipboardFormats::clear(&mut self.formats);
         self.contents = Some(item);
     }
 
@@ -174,7 +177,12 @@ impl Clipboard {
         self.self_mime.clone()
     }
 
-    pub fn send(&self, _mime_type: String, fd: OwnedFd) {
+    pub fn send(&self, mime_type: String, fd: OwnedFd) {
+        if let Some(bytes) =
+            crate::fast::transfer::ClipboardFormats::bytes(&self.formats, &mime_type)
+        {
+            return self.send_bytes(fd, bytes);
+        }
         if let Some(text) = self.contents.as_ref().and_then(|contents| contents.text()) {
             self.send_bytes(fd, text.as_bytes().to_owned());
         }

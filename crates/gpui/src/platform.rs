@@ -586,6 +586,9 @@ pub trait Platform: 'static {
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem>;
     fn write_to_clipboard(&self, item: ClipboardItem);
+    fn write_clipboard_formats(&self, formats: Vec<(String, Vec<u8>)>) -> bool {
+        crate::fast::transfer::unsupported_write(formats)
+    }
 
     /// Reads the clipboard, resolving once its contents are available.
     ///
@@ -596,6 +599,12 @@ pub trait Platform: 'static {
     /// contents, so callers that can await should prefer this method.
     fn read_from_clipboard_async(&self) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
         Task::ready(Ok(self.read_from_clipboard()))
+    }
+    fn clipboard_format_types(&self) -> Vec<String> {
+        crate::fast::transfer::no_types()
+    }
+    fn read_clipboard_format(&self, mime_type: &str) -> Option<Vec<u8>> {
+        crate::fast::transfer::no_format(mime_type)
     }
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]

@@ -259,7 +259,7 @@ pub struct Callbacks {
 pub struct X11WindowState {
     parent: Option<X11WindowStatePtr>,
     children: FxHashSet<xproto::Window>,
-    client: X11ClientStatePtr,
+    pub(crate) client: X11ClientStatePtr,
     executor: ForegroundExecutor,
     atoms: XcbAtoms,
     x_root_window: xproto::Window,
@@ -1854,6 +1854,14 @@ impl PlatformWindow for X11Window {
             ),
         )
         .log_err();
+    }
+
+    fn can_start_external_drag(&self) -> bool {
+        true
+    }
+
+    fn start_external_drag(&self, payload: &gpui::ExternalDragPayload) -> bool {
+        crate::fast::xdnd_source::start(&self.0, payload)
     }
 
     fn start_window_move(&self) {

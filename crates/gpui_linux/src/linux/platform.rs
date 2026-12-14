@@ -1165,12 +1165,24 @@ impl Platform for LinuxPlatform {
         self.connection.borrow().write_to_clipboard(item)
     }
 
+    fn write_clipboard_formats(&self, formats: Vec<(String, Vec<u8>)>) -> bool {
+        crate::fast::transfer::write_formats(&self.connection.borrow(), formats)
+    }
+
     fn read_from_primary(&self) -> Option<ClipboardItem> {
         self.connection.borrow().read_from_primary()
     }
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         self.connection.borrow().read_from_clipboard()
+    }
+
+    fn clipboard_format_types(&self) -> Vec<String> {
+        crate::fast::transfer::format_types(&self.connection.borrow())
+    }
+
+    fn read_clipboard_format(&self, mime_type: &str) -> Option<Vec<u8>> {
+        crate::fast::transfer::read_format(&self.connection.borrow(), mime_type)
     }
 
     fn add_recent_document(&self, _path: &Path) {}

@@ -14,7 +14,7 @@ pub(crate) enum SerialKind {
 pub(crate) struct Serial(u32);
 
 impl Serial {
-    pub(super) fn as_raw(self) -> u32 {
+    pub(crate) fn as_raw(self) -> u32 {
         self.0
     }
 }
@@ -23,7 +23,7 @@ impl Serial {
 pub(crate) struct SelectionSerial(Serial);
 
 impl SelectionSerial {
-    pub(super) fn as_raw(self) -> u32 {
+    pub(crate) fn as_raw(self) -> u32 {
         self.0.as_raw()
     }
 }
