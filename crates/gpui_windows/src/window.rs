@@ -1382,7 +1382,10 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                     preferred: self.preferred.get(),
                     negotiated: negotiate_external_effect(allowed, self.preferred.get(), modifiers),
                     modifiers,
-                    right_button: grfkeystate.0 & MK_RBUTTON.0 != 0,
+                    right_button: crate::fast::right_drop::right_button(
+                        paths.drop_metadata(),
+                        grfkeystate,
+                    ),
                 });
             }
             ScreenToClient(self.window.hwnd, &mut cursor_position)
@@ -1442,7 +1445,10 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                     preferred: self.preferred.get(),
                     negotiated: negotiate_external_effect(allowed, self.preferred.get(), modifiers),
                     modifiers,
-                    right_button: grfkeystate.0 & MK_RBUTTON.0 != 0,
+                    right_button: crate::fast::right_drop::right_button(
+                        paths.drop_metadata(),
+                        grfkeystate,
+                    ),
                 });
             }
             ScreenToClient(self.window.hwnd, &mut cursor_position)
@@ -1460,7 +1466,11 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
         self.handle_drag_drop(input);
         unsafe {
             if let Some(paths) = self.active_paths.borrow_mut().take() {
-                *pdweffect = native_external_effect(paths.drop_metadata().negotiated);
+                let metadata = paths.drop_metadata();
+                *pdweffect = crate::fast::right_drop::completed_effect(
+                    metadata,
+                    native_external_effect(metadata.negotiated),
+                );
             }
         }
         unsafe {
