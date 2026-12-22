@@ -938,8 +938,13 @@ impl<'app> EditableTextActionHandler<Context<'app, Self>> for EditableTextState 
     }
 
     fn nav_line_end(&mut self, _: &NavLineEnd, _w: &mut Window, cx: &mut Context<'app, Self>) {
-        // [when not multiline] semantically equivalent to document
-        self.nav_linear(NavigationDirection::Forward, TextBoundary::Line, cx);
+        // End targets the active line even when only part of it is selected.
+        let end = self.storage.offset_from_caret(
+            self.caret_pos(),
+            NavigationDirection::Forward,
+            TextBoundary::Line,
+        );
+        self.move_to(end, cx);
     }
 
     fn nav_start(&mut self, _: &NavDocumentStart, _w: &mut Window, cx: &mut Context<'app, Self>) {
@@ -1382,6 +1387,19 @@ mod tests {
     }
 
     #[gpui::test]
+    fn test_end_moves_to_line_end_with_selected_file_stem(cx: &mut TestAppContext) {
+        let name = "報告.tar.gz";
+        let view = create_test_input(cx, name, (0, "報告".len()));
+        view.update(cx, |view, window, cx| {
+            view.input.update(cx, |input, cx| {
+                input.nav_line_end(&NavLineEnd, window, cx);
+                assert_eq!(input.selected_range, name.len().into());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui::test]
     fn test_move_to_beginning(cx: &mut TestAppContext) {
         let view = create_test_input(cx, "first\nsecond\nthird", 9);
         view.update(cx, |view, window, cx| {
@@ -1751,7 +1769,7 @@ mod tests {
         cx.write_to_clipboard(ClipboardItem::new_string(" there".to_string()));
         view.update(cx, |view, window, cx| {
             view.input.update(cx, |input, cx| {
-                input.paste(&Paste, window, cx);
+                EditableTextActionHandler::paste(input, &Paste, window, cx);
                 assert_eq!(input.as_str(), "hello there world");
                 assert_eq!(input.selected_range, 11.into());
             });
@@ -2623,7 +2641,7 @@ mod tests {
             view.input.update(cx, |input, cx| {
                 without_history_grouping(input);
 
-                input.paste(&Paste, window, cx);
+                EditableTextActionHandler::paste(input, &Paste, window, cx);
                 assert_eq!(input.as_str(), "hello world");
 
                 input.undo(&Undo, window, cx);
