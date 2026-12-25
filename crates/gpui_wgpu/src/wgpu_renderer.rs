@@ -388,6 +388,7 @@ impl WgpuRenderer {
             None => ctx_ref.insert(WgpuContext::new(
                 instance,
                 &surface,
+                is_x11(window_handle.as_raw()),
                 compositor_gpu,
                 extra_requirements.as_ref(),
             )?),
@@ -1906,7 +1907,10 @@ impl WgpuRenderer {
             let mapped = slice.get_mapped_range();
             let row = readback.width as usize * 4;
             let mut pixels = Vec::with_capacity(row * readback.height as usize);
-            for line in mapped.chunks(readback.padded_row as usize).take(readback.height as usize) {
+            for line in mapped
+                .chunks(readback.padded_row as usize)
+                .take(readback.height as usize)
+            {
                 pixels.extend_from_slice(&line[..row]);
             }
             drop(mapped);
@@ -2774,6 +2778,7 @@ impl WgpuRenderer {
             let new_context = WgpuContext::new_rejecting_software(
                 instance,
                 &surface,
+                is_x11(window_handle.as_raw()),
                 self.compositor_gpu,
                 self.extra_requirements.as_ref(),
             )?;
@@ -2814,6 +2819,12 @@ impl WgpuRenderer {
         log::info!("GPU recovery complete");
         Ok(())
     }
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn is_x11(window: raw_window_handle::RawWindowHandle) -> bool {
+    use raw_window_handle::RawWindowHandle;
+    matches!(window, RawWindowHandle::Xcb(_) | RawWindowHandle::Xlib(_))
 }
 
 #[cfg(not(target_family = "wasm"))]

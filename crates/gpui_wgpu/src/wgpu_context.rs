@@ -41,26 +41,43 @@ impl WgpuContext {
     pub fn new(
         instance: wgpu::Instance,
         surface: &wgpu::Surface<'_>,
+        x11: bool,
         compositor_gpu: Option<CompositorGpuHint>,
         extra_requirements: Option<&WgpuDeviceRequirements>,
     ) -> anyhow::Result<Self> {
-        Self::new_with_options(instance, surface, compositor_gpu, false, extra_requirements)
+        Self::new_with_options(
+            instance,
+            surface,
+            x11,
+            compositor_gpu,
+            false,
+            extra_requirements,
+        )
     }
 
     #[cfg(not(target_family = "wasm"))]
     pub fn new_rejecting_software(
         instance: wgpu::Instance,
         surface: &wgpu::Surface<'_>,
+        x11: bool,
         compositor_gpu: Option<CompositorGpuHint>,
         extra_requirements: Option<&WgpuDeviceRequirements>,
     ) -> anyhow::Result<Self> {
-        Self::new_with_options(instance, surface, compositor_gpu, true, extra_requirements)
+        Self::new_with_options(
+            instance,
+            surface,
+            x11,
+            compositor_gpu,
+            true,
+            extra_requirements,
+        )
     }
 
     #[cfg(not(target_family = "wasm"))]
     fn new_with_options(
         instance: wgpu::Instance,
         surface: &wgpu::Surface<'_>,
+        x11: bool,
         compositor_gpu: Option<CompositorGpuHint>,
         reject_software: bool,
         extra_requirements: Option<&WgpuDeviceRequirements>,
@@ -84,6 +101,7 @@ impl WgpuContext {
                 &instance,
                 device_id_filter,
                 surface,
+                x11,
                 compositor_gpu.as_ref(),
                 reject_software,
                 extra_requirements,
@@ -248,6 +266,7 @@ impl WgpuContext {
         instance: &wgpu::Instance,
         device_id_filter: Option<u32>,
         surface: &wgpu::Surface<'_>,
+        x11: bool,
         compositor_gpu: Option<&CompositorGpuHint>,
         reject_software: bool,
         extra_requirements: Option<&WgpuDeviceRequirements>,
@@ -275,6 +294,12 @@ impl WgpuContext {
         // 3. Device type (Discrete > Integrated > Other > Virtual > Cpu).
         //    "Other" ranks above "Virtual" because OpenGL seems to count as "Other".
         // 4. Backend — prefer Vulkan/Metal/Dx12 over GL/etc.
+        //    Not for Mesa's software Vulkan where it cannot show a picture on X11.
+        let avoid_refused = x11 && std::env::var_os(X11_SOFTWARE_VULKAN_ENV).is_none();
+        let refused = |info: &wgpu::AdapterInfo| {
+            avoid_refused
+                && x11_refuses_pictures_of(info.backend, info.device_type, &info.driver_info)
+        };
         adapters.sort_by_key(|adapter| {
             let info = adapter.get_info();
 
@@ -311,6 +336,7 @@ impl WgpuContext {
             };
 
             let backend_priority: u8 = match info.backend {
+                _ if refused(&info) => 2,
                 wgpu::Backend::Vulkan | wgpu::Backend::Metal | wgpu::Backend::Dx12 => 0,
                 _ => 1,
             };
@@ -335,6 +361,13 @@ impl WgpuContext {
                 info.backend,
                 info.device_type,
             );
+            if refused(&info) {
+                log::info!(
+                    "    behind OpenGL: X11 refuses the pictures of {}. \
+                     {X11_SOFTWARE_VULKAN_ENV}=1 uses it anyway.",
+                    info.driver_info,
+                );
+            }
         }
 
         // Test each adapter by creating a device and configuring the surface
@@ -480,6 +513,32 @@ impl WgpuContext {
     }
 }
 
+/// Set it to use Mesa's software Vulkan on X11 also where [`x11_refuses_pictures_of`] it.
+#[cfg(not(target_family = "wasm"))]
+const X11_SOFTWARE_VULKAN_ENV: &str = "GPUI_X11_SOFTWARE_VULKAN";
+
+/// Mesa's software Vulkan (llvmpipe, also called lavapipe) before 24.0 sends every picture to
+/// X11 as one of depth 24. gpui's windows have depth 32 (they can be transparent), so the X
+/// server refuses each with BadMatch and the window stays black. Nothing reports an error:
+/// the version is all there is to tell by. Ubuntu 22.04 has Mesa 23.2.
+#[cfg(not(target_family = "wasm"))]
+fn x11_refuses_pictures_of(
+    backend: wgpu::Backend,
+    device_type: wgpu::DeviceType,
+    driver_info: &str,
+) -> bool {
+    backend == wgpu::Backend::Vulkan
+        && device_type == wgpu::DeviceType::Cpu
+        && mesa_major_version(driver_info).is_some_and(|major| major < 24)
+}
+
+/// 23 of `Mesa 23.2.1-1ubuntu3.1~22.04.3 (LLVM 15.0.7)`.
+#[cfg(not(target_family = "wasm"))]
+fn mesa_major_version(driver_info: &str) -> Option<u32> {
+    let version = driver_info.strip_prefix("Mesa ")?;
+    version.split('.').next()?.parse().ok()
+}
+
 #[cfg(not(target_family = "wasm"))]
 fn parse_pci_id(id: &str) -> anyhow::Result<u32> {
     let mut id = id.trim();
@@ -517,5 +576,23 @@ mod tests {
             parse_pci_id(&format!("{:#x}", 0x1234)).unwrap(),
             parse_pci_id(&format!("{:#X}", 0x1234)).unwrap(),
         );
+    }
+
+    #[test]
+    fn only_old_software_vulkan_is_refused_by_x11() {
+        use super::x11_refuses_pictures_of as refused;
+        use wgpu::{Backend, DeviceType};
+        let (jammy, noble) = (
+            "Mesa 23.2.1-1ubuntu3.1~22.04.3 (LLVM 15.0.7)",
+            "Mesa 25.2.8-0ubuntu0.24.04.1 (LLVM 20.1.2)",
+        );
+        assert!(refused(Backend::Vulkan, DeviceType::Cpu, jammy));
+        assert!(!refused(Backend::Vulkan, DeviceType::Cpu, noble));
+        assert!(!refused(Backend::Vulkan, DeviceType::Cpu, "Mesa 24.0.0"));
+        // A real GPU of the same Mesa, OpenGL, and drivers that are not Mesa's.
+        assert!(!refused(Backend::Vulkan, DeviceType::IntegratedGpu, jammy));
+        assert!(!refused(Backend::Gl, DeviceType::Cpu, jammy));
+        assert!(!refused(Backend::Vulkan, DeviceType::Cpu, "550.120"));
+        assert!(!refused(Backend::Vulkan, DeviceType::Cpu, ""));
     }
 }
