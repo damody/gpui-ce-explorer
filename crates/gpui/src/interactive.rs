@@ -762,6 +762,7 @@ pub struct ExternalDropMetadata {
 pub struct ExternalPaths {
     paths: SmallVec<[PathBuf; 2]>,
     metadata: Arc<Mutex<ExternalDropMetadata>>,
+    native_destination: Option<Arc<Mutex<Option<PathBuf>>>>,
 }
 
 impl Default for ExternalPaths {
@@ -783,6 +784,7 @@ impl ExternalPaths {
     pub fn new(paths: SmallVec<[PathBuf; 2]>) -> Self {
         Self {
             paths,
+            native_destination: None,
             metadata: Arc::new(Mutex::new(ExternalDropMetadata::default())),
         }
     }
@@ -791,8 +793,40 @@ impl ExternalPaths {
     pub fn with_metadata(paths: SmallVec<[PathBuf; 2]>, metadata: ExternalDropMetadata) -> Self {
         Self {
             paths,
+            native_destination: None,
             metadata: Arc::new(Mutex::new(metadata)),
         }
+    }
+
+    /// The platform retains the data object until the drop callback returns.
+    pub fn native_files(metadata: ExternalDropMetadata) -> Self {
+        Self {
+            native_destination: Some(Arc::new(Mutex::new(None))),
+            ..Self::with_metadata(SmallVec::new(), metadata)
+        }
+    }
+
+    /// These files require the platform to materialize them at drop time.
+    pub fn is_native_files(&self) -> bool {
+        self.native_destination.is_some()
+    }
+
+    /// Only the accepting drop listener should supply a destination, never hover.
+    pub fn set_native_destination(&self, directory: PathBuf) {
+        if let Some(slot) = &self.native_destination {
+            *slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(directory);
+        }
+    }
+
+    /// Consume the accepted directory once on the platform drop thread.
+    pub fn take_native_destination(&self) -> Option<PathBuf> {
+        self.native_destination
+            .as_ref()?
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
     }
 
     /// Convert this collection of paths into a slice.

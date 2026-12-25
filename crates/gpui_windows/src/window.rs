@@ -5,7 +5,6 @@ use std::{
     num::NonZeroIsize,
     path::PathBuf,
     rc::{Rc, Weak},
-    str::FromStr,
     sync::{Arc, Once, atomic::AtomicBool},
     time::{Duration, Instant},
 };
@@ -1291,6 +1290,26 @@ fn preferred_external_effect(data: &IDataObject) -> ExternalDropEffect {
 }
 
 #[allow(non_snake_case)]
+// Keep the original IDataObject on the OLE apartment. The destination Shell
+// folder handles streams, delayed rendering and Shell namespace items.
+fn copy_native_files(data: &IDataObject, directory: PathBuf, point: POINTL) -> Result<DROPEFFECT> {
+    let path = HSTRING::from(directory.as_os_str());
+    // SAFETY: all COM interfaces and the path remain live on this drop thread.
+    unsafe {
+        let item: IShellItem = SHCreateItemFromParsingName(&path, None)?;
+        let target: IDropTarget = item.BindToHandler(None, &BHID_SFUIObject)?;
+        let mut effect = DROPEFFECT_COPY;
+        target.DragEnter(data, MK_CONTROL | MK_LBUTTON, point, &mut effect)?;
+        if effect.0 & DROPEFFECT_COPY.0 == 0 {
+            target.DragLeave()?;
+            return Ok(DROPEFFECT_NONE);
+        }
+        effect = DROPEFFECT_COPY;
+        target.Drop(data, MK_CONTROL, point, &mut effect)?;
+        Ok(DROPEFFECT(effect.0 & DROPEFFECT_COPY.0))
+    }
+}
+
 impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
     fn DragEnter(
         &self,
@@ -1309,24 +1328,37 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                 tymed: TYMED_HGLOBAL.0 as _,
             };
             let cursor_position = POINT { x: pt.x, y: pt.y };
-            if idata_obj.QueryGetData(&config as _) == S_OK {
+            let mut paths = SmallVec::<[PathBuf; 2]>::new();
+            if idata_obj.QueryGetData(&config as _) == S_OK
+                && let Some(mut medium) = idata_obj.GetData(&config as _).log_err()
+            {
+                if medium.tymed == TYMED_HGLOBAL.0 as u32 && !medium.u.hGlobal.is_invalid() {
+                    with_file_names(HDROP(medium.u.hGlobal.0), |file_name| {
+                        paths.push(PathBuf::from(file_name));
+                    });
+                }
+                ReleaseStgMedium(&mut medium);
+            }
+            // Some sources advertise HDROP but can only render descriptors or PIDLs.
+            let virtual_files = paths.is_empty()
+                && [
+                    CFSTR_FILEDESCRIPTORW,
+                    CFSTR_FILEDESCRIPTORA,
+                    CFSTR_SHELLIDLIST,
+                ]
+                .into_iter()
+                .any(|name| {
+                    let format = RegisterClipboardFormatW(name);
+                    format != 0
+                        && idata_obj.QueryGetData(&FORMATETC {
+                            cfFormat: format as u16,
+                            ..config
+                        }) == S_OK
+                });
+            if !paths.is_empty() || virtual_files {
                 let allowed = external_effects(*pdweffect);
                 let preferred = preferred_external_effect(idata_obj);
                 self.preferred.set(preferred);
-                let Some(mut idata) = idata_obj.GetData(&config as _).log_err() else {
-                    return Ok(());
-                };
-                if idata.u.hGlobal.is_invalid() {
-                    return Ok(());
-                }
-                let hdrop = HDROP(idata.u.hGlobal.0);
-                let mut paths = SmallVec::<[PathBuf; 2]>::new();
-                with_file_names(hdrop, |file_name| {
-                    if let Some(path) = PathBuf::from_str(&file_name).log_err() {
-                        paths.push(path);
-                    }
-                });
-                ReleaseStgMedium(&mut idata);
                 let mut cursor_position = cursor_position;
                 let metadata = ExternalDropMetadata {
                     allowed,
@@ -1339,7 +1371,11 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                     modifiers: external_modifiers(grfkeystate),
                     right_button: grfkeystate.0 & MK_RBUTTON.0 != 0,
                 };
-                let paths = ExternalPaths::with_metadata(paths, metadata);
+                let paths = if virtual_files {
+                    ExternalPaths::native_files(metadata)
+                } else {
+                    ExternalPaths::with_metadata(paths, metadata)
+                };
                 *self.active_paths.borrow_mut() = Some(paths.clone());
                 ScreenToClient(self.window.hwnd, &mut cursor_position)
                     .ok()
@@ -1382,7 +1418,10 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                     preferred: self.preferred.get(),
                     negotiated: negotiate_external_effect(allowed, self.preferred.get(), modifiers),
                     modifiers,
-                    right_button: grfkeystate.0 & MK_RBUTTON.0 != 0,
+                    right_button: crate::fast::right_drop::right_button(
+                        paths.drop_metadata(),
+                        grfkeystate,
+                    ),
                 });
             }
             ScreenToClient(self.window.hwnd, &mut cursor_position)
@@ -1442,7 +1481,10 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                     preferred: self.preferred.get(),
                     negotiated: negotiate_external_effect(allowed, self.preferred.get(), modifiers),
                     modifiers,
-                    right_button: grfkeystate.0 & MK_RBUTTON.0 != 0,
+                    right_button: crate::fast::right_drop::right_button(
+                        paths.drop_metadata(),
+                        grfkeystate,
+                    ),
                 });
             }
             ScreenToClient(self.window.hwnd, &mut cursor_position)
@@ -1459,8 +1501,23 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
         });
         self.handle_drag_drop(input);
         unsafe {
-            if let Some(paths) = self.active_paths.borrow_mut().take() {
-                *pdweffect = native_external_effect(paths.drop_metadata().negotiated);
+            let active = self.active_paths.borrow_mut().take();
+            if let Some(paths) = active {
+                let metadata = paths.drop_metadata();
+                if paths.is_native_files() {
+                    *pdweffect = paths
+                        .take_native_destination()
+                        .filter(|_| {
+                            metadata.allowed.copy && metadata.negotiated == ExternalDropEffect::Copy
+                        })
+                        .and_then(|dir| copy_native_files(idata_obj, dir, *pt).log_err())
+                        .unwrap_or(DROPEFFECT_NONE);
+                } else {
+                    *pdweffect = crate::fast::right_drop::completed_effect(
+                        metadata,
+                        native_external_effect(metadata.negotiated),
+                    );
+                }
             }
         }
         unsafe {
