@@ -13,6 +13,24 @@ pub use lyon::tessellation::{FillOptions, FillRule, StrokeOptions};
 
 use crate::{Path, Pixels, Point, point, px};
 
+/// The tessellators and their output, used again for every path (each has a dozen
+/// buffers of its own).
+struct Tessellators {
+    fill: FillTessellator,
+    stroke: StrokeTessellator,
+    /// Will contain the result of the tessellation.
+    buf: VertexBuffers<lyon::math::Point, u16>,
+}
+
+thread_local! {
+    static TESSELLATORS: std::cell::RefCell<Tessellators> =
+        std::cell::RefCell::new(Tessellators {
+            fill: FillTessellator::new(),
+            stroke: StrokeTessellator::new(),
+            buf: VertexBuffers::new(),
+        });
+}
+
 /// Style of the PathBuilder
 pub enum PathStyle {
     /// Stroke style
@@ -258,18 +276,17 @@ impl PathBuilder {
         path: &lyon::path::Path,
         options: &FillOptions,
     ) -> Result<Path<Pixels>, Error> {
-        // Will contain the result of the tessellation.
-        let mut buf: VertexBuffers<lyon::math::Point, u16> = VertexBuffers::new();
-        let mut tessellator = FillTessellator::new();
-
-        // Compute the tessellation.
-        tessellator.tessellate_path(
-            path,
-            options,
-            &mut BuffersBuilder::new(&mut buf, |vertex: FillVertex| vertex.position()),
-        )?;
-
-        Ok(Self::build_path(buf))
+        TESSELLATORS.with_borrow_mut(|tessellators| {
+            let Tessellators { fill, buf, .. } = tessellators;
+            buf.clear();
+            // Compute the tessellation.
+            fill.tessellate_path(
+                path,
+                options,
+                &mut BuffersBuilder::new(buf, |vertex: FillVertex| vertex.position()),
+            )?;
+            Ok(Self::path_of(buf))
+        })
     }
 
     fn tessellate_stroke(
@@ -304,22 +321,25 @@ impl PathBuilder {
             path
         };
 
-        // Will contain the result of the tessellation.
-        let mut buf: VertexBuffers<lyon::math::Point, u16> = VertexBuffers::new();
-        let mut tessellator = StrokeTessellator::new();
-
-        // Compute the tessellation.
-        tessellator.tessellate_path(
-            path,
-            options,
-            &mut BuffersBuilder::new(&mut buf, |vertex: StrokeVertex| vertex.position()),
-        )?;
-
-        Ok(Self::build_path(buf))
+        TESSELLATORS.with_borrow_mut(|tessellators| {
+            let Tessellators { stroke, buf, .. } = tessellators;
+            buf.clear();
+            // Compute the tessellation.
+            stroke.tessellate_path(
+                path,
+                options,
+                &mut BuffersBuilder::new(buf, |vertex: StrokeVertex| vertex.position()),
+            )?;
+            Ok(Self::path_of(buf))
+        })
     }
 
     /// Builds a [`Path`] from a [`lyon::tessellation::VertexBuffers`].
     pub fn build_path(buf: VertexBuffers<lyon::math::Point, u16>) -> Path<Pixels> {
+        Self::path_of(&buf)
+    }
+
+    fn path_of(buf: &VertexBuffers<lyon::math::Point, u16>) -> Path<Pixels> {
         if buf.vertices.is_empty() {
             return Path::new(Point::default());
         }
@@ -327,6 +347,7 @@ impl PathBuilder {
         let first_point = buf.vertices[0];
 
         let mut path = Path::new(first_point.into());
+        path.vertices.reserve(buf.indices.len());
         for i in 0..buf.indices.len() / 3 {
             let i0 = buf.indices[i * 3] as usize;
             let i1 = buf.indices[i * 3 + 1] as usize;

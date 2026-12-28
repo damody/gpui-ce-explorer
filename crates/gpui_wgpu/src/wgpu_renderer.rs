@@ -298,6 +298,8 @@ pub struct WgpuRenderer {
     /// (in slots) handed out to blur passes. Cell so the `&self` blur helpers can advance it.
     blur_params_stride: u64,
     blur_params_slot: std::cell::Cell<u64>,
+    /// Vertices of the paths drawn last, whose buffer the next paths fill again.
+    path_vertices: std::cell::RefCell<Vec<PathRasterizationVertex>>,
     rendering_params: RenderingParameters,
     is_bgr: bool,
     dual_source_blending: bool,
@@ -691,6 +693,7 @@ impl WgpuRenderer {
             instance_upload_cache: Mutex::new(InstanceUploadCache::new()),
             instance_upload_hits: std::sync::atomic::AtomicU64::new(0),
             instance_upload_misses: std::sync::atomic::AtomicU64::new(0),
+            path_vertices: std::cell::RefCell::default(),
             blur_params_stride,
             blur_params_slot: std::cell::Cell::new(0),
             rendering_params,
@@ -2503,7 +2506,9 @@ impl WgpuRenderer {
         paths: &[Path<ScaledPixels>],
         instance_offset: &mut u64,
     ) -> bool {
-        let mut vertices = Vec::new();
+        let mut vertices = self.path_vertices.borrow_mut();
+        vertices.clear();
+        vertices.reserve(paths.iter().map(|path| path.vertices.len()).sum());
         for path in paths {
             let bounds = path.clipped_bounds();
             vertices.extend(path.vertices.iter().map(|v| PathRasterizationVertex {

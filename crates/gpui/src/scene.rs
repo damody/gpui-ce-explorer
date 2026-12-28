@@ -44,10 +44,14 @@ pub struct Scene {
 #[expect(missing_docs)]
 impl Scene {
     pub fn clear(&mut self) {
-        self.paint_operations.clear();
+        for operation in self.paint_operations.drain(..) {
+            if let PaintOperation::Primitive(Primitive::Path(path)) = operation {
+                path_vertices::give_back(path);
+            }
+        }
         self.primitive_bounds.clear();
         self.layer_stack.clear();
-        self.paths.clear();
+        self.paths.drain(..).for_each(path_vertices::give_back);
         self.shadows.clear();
         self.quads.clear();
         self.underlines.clear();
@@ -103,6 +107,9 @@ impl Scene {
         let is_filter_boundary = matches!(primitive, Primitive::FilterBoundary(_));
 
         if clipped_bounds.is_empty() && !is_filter_boundary {
+            if let Primitive::Path(path) = primitive {
+                path_vertices::give_back(path);
+            }
             return;
         }
 
@@ -131,7 +138,7 @@ impl Scene {
             Primitive::Path(path) => {
                 path.order = order;
                 path.id = PathId(self.paths.len());
-                self.paths.push(path.clone());
+                self.paths.push(path_vertices::copy(path));
             }
             Primitive::Underline(underline) => {
                 underline.order = order;
@@ -913,6 +920,82 @@ impl From<PaintSurface> for Primitive {
 #[expect(missing_docs)]
 pub struct PathId(pub usize);
 
+/// Vertex buffers of the paths of frames gone by, for the paths of the next ones: a chart
+/// or a timeline paints thousands of small paths a frame, each with a buffer of its own.
+mod path_vertices {
+    use super::{Path, PathVertex};
+    use crate::{Pixels, ScaledPixels, px};
+    use std::cell::RefCell;
+
+    /// Room for vertices kept in all (8 MB), and in one buffer.
+    const KEPT_VERTICES: usize = 1 << 18;
+    const KEPT_EACH: usize = 64;
+
+    struct Spare {
+        buffers: Vec<Vec<PathVertex<Pixels>>>,
+        /// Vertices the buffers have room for.
+        room: usize,
+    }
+
+    thread_local! {
+        static SPARE: RefCell<Spare> = const {
+            RefCell::new(Spare {
+                buffers: Vec::new(),
+                room: 0,
+            })
+        };
+    }
+
+    pub(super) fn take() -> Vec<PathVertex<Pixels>> {
+        SPARE.with_borrow_mut(|spare| {
+            let buffer = spare.buffers.pop().unwrap_or_default();
+            spare.room -= buffer.capacity();
+            buffer
+        })
+    }
+
+    /// A clone whose vertices sit in a spare buffer.
+    pub(super) fn copy(path: &Path<ScaledPixels>) -> Path<ScaledPixels> {
+        let mut vertices: Vec<PathVertex<ScaledPixels>> =
+            take().into_iter().map(|vertex| vertex.scale(1.)).collect();
+        vertices.extend_from_slice(&path.vertices);
+        Path {
+            id: path.id,
+            order: path.order,
+            bounds: path.bounds,
+            content_mask: path.content_mask.clone(),
+            vertices,
+            color: path.color,
+            start: path.start,
+            current: path.current,
+            contour_count: path.contour_count,
+        }
+    }
+
+    pub(super) fn give_back(path: Path<ScaledPixels>) {
+        let mut vertices = path.vertices;
+        if vertices.capacity() == 0 || vertices.capacity() > KEPT_EACH {
+            return;
+        }
+        SPARE.with_borrow_mut(|spare| {
+            if spare.room + vertices.capacity() <= KEPT_VERTICES {
+                vertices.clear();
+                // Collecting in place keeps the buffer (both vertices have one layout).
+                let buffer: Vec<_> = vertices
+                    .into_iter()
+                    .map(|vertex| PathVertex {
+                        xy_position: vertex.xy_position.map(|v| px(v.0)),
+                        st_position: vertex.st_position,
+                        content_mask: Default::default(),
+                    })
+                    .collect();
+                spare.room += buffer.capacity();
+                spare.buffers.push(buffer);
+            }
+        });
+    }
+}
+
 /// A line made up of a series of vertices and control points.
 #[derive(Clone, Debug)]
 #[expect(missing_docs)]
@@ -934,7 +1017,7 @@ impl Path<Pixels> {
         Self {
             id: PathId(0),
             order: DrawOrder::default(),
-            vertices: Vec::new(),
+            vertices: path_vertices::take(),
             start,
             current: start,
             bounds: Bounds {
@@ -957,6 +1040,25 @@ impl Path<Pixels> {
             vertices: self
                 .vertices
                 .iter()
+                .map(|vertex| vertex.scale(factor))
+                .collect(),
+            start: self.start.map(|start| start.scale(factor)),
+            current: self.current.scale(factor),
+            contour_count: self.contour_count,
+            color: self.color,
+        }
+    }
+
+    /// [`Self::scale`] of a path no longer needed: the vertices are scaled in place.
+    pub(crate) fn into_scaled(self, factor: f32) -> Path<ScaledPixels> {
+        Path {
+            id: self.id,
+            order: self.order,
+            bounds: self.bounds.scale(factor),
+            content_mask: self.content_mask.scale(factor),
+            vertices: self
+                .vertices
+                .into_iter()
                 .map(|vertex| vertex.scale(factor))
                 .collect(),
             start: self.start.map(|start| start.scale(factor)),
@@ -1081,10 +1183,49 @@ impl PathVertex<Pixels> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Point, Size};
+    use crate::{Point, Size, px};
 
     fn sp(value: f32) -> ScaledPixels {
         ScaledPixels(value)
+    }
+
+    #[test]
+    fn a_cleared_scene_lends_its_path_buffers_to_the_next_paths() {
+        let triangle = |at: f32| {
+            let p = |x: f32, y: f32| crate::point(px(at + x), px(y));
+            let mut path = Path::new(p(0., 0.));
+            let st = crate::point(0., 1.);
+            path.push_triangle((p(0., 0.), p(4., 0.), p(0., 4.)), (st, st, st));
+            path.content_mask.bounds = Bounds {
+                origin: p(-100., -100.),
+                size: Size {
+                    width: px(1000.),
+                    height: px(1000.),
+                },
+            };
+            path
+        };
+        let path = triangle(8.);
+        let scaled = path.scale(2.);
+        let buffer = path.vertices.as_ptr() as usize;
+        let moved = path.into_scaled(2.);
+        assert_eq!(moved.vertices.as_ptr() as usize, buffer);
+        assert_eq!(moved.bounds, scaled.bounds);
+        assert!(
+            moved
+                .vertices
+                .iter()
+                .zip(&scaled.vertices)
+                .all(|(a, b)| a.xy_position == b.xy_position && a.st_position == b.st_position)
+        );
+        let mut scene = Scene::default();
+        scene.insert_primitive(moved);
+        assert_eq!(scene.paths.len(), 1);
+        scene.clear();
+        // The path drawn and the one kept to be replayed both gave theirs back.
+        let next = [triangle(0.), triangle(1.)];
+        assert!(next.iter().any(|path| path.vertices.as_ptr() as usize == buffer));
+        assert!(next.iter().all(|path| path.vertices.len() == 3));
     }
 
     /// All test primitives cover the same region so the bounds tree assigns strictly

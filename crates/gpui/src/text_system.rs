@@ -542,9 +542,8 @@ impl WindowTextSystem {
         let mut process_line = |line_text: SharedString, line_start, line_end| {
             font_runs.clear();
 
-            // At most one per run left; most lines have a single run.
-            let runs_left = runs.size_hint().1.unwrap_or(32);
-            let mut decoration_runs = <Vec<DecorationRun>>::with_capacity(runs_left.min(32));
+            // Most lines have a single run, kept in the line itself.
+            let mut decoration_runs = SmallVec::<[DecorationRun; 1]>::new();
             let mut run_start = line_start;
             while run_start < line_end {
                 let Some(run) = runs.peek_mut() else {
