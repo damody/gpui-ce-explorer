@@ -100,8 +100,11 @@ impl Arena {
     }
 
     pub fn clear(&mut self) {
-        self.valid.set(false);
-        self.valid = Rc::new(Cell::new(true));
+        // Without elements there is no `ArenaBox` to invalidate.
+        if !self.elements.is_empty() {
+            self.valid.set(false);
+            self.valid = Rc::new(Cell::new(true));
+        }
         self.elements.clear();
         for chunk_index in 0..=self.current_chunk_index {
             self.chunks[chunk_index].reset();

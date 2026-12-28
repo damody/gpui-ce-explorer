@@ -128,6 +128,15 @@ impl TextSystem {
         }
     }
 
+    /// [`Self::font_id`] without its error: a font known to be missing is looked up
+    /// for every text run, and copying the cached error allocates each time.
+    fn loaded_font_id(&self, font: &Font) -> Option<FontId> {
+        if let Some(font_id) = self.font_ids_by_font.read().get(font) {
+            return font_id.as_ref().ok().copied();
+        }
+        self.font_id(font).ok()
+    }
+
     /// Get the Font for the Font Id.
     pub fn get_font_for_id(&self, id: FontId) -> Option<Font> {
         let lock = self.font_ids_by_font.read();
@@ -146,11 +155,11 @@ impl TextSystem {
     ///
     /// Panics if the font and none of the fallbacks can be resolved.
     pub fn resolve_font(&self, font: &Font) -> FontId {
-        if let Ok(font_id) = self.font_id(font) {
+        if let Some(font_id) = self.loaded_font_id(font) {
             return font_id;
         }
         for fallback in &self.fallback_font_stack {
-            if let Ok(font_id) = self.font_id(fallback) {
+            if let Some(font_id) = self.loaded_font_id(fallback) {
                 return font_id;
             }
         }
@@ -533,7 +542,9 @@ impl WindowTextSystem {
         let mut process_line = |line_text: SharedString, line_start, line_end| {
             font_runs.clear();
 
-            let mut decoration_runs = <Vec<DecorationRun>>::with_capacity(32);
+            // At most one per run left; most lines have a single run.
+            let runs_left = runs.size_hint().1.unwrap_or(32);
+            let mut decoration_runs = <Vec<DecorationRun>>::with_capacity(runs_left.min(32));
             let mut run_start = line_start;
             while run_start < line_end {
                 let Some(run) = runs.peek_mut() else {
