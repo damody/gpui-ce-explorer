@@ -947,6 +947,34 @@ impl Path<Pixels> {
         }
     }
 
+    /// This path moved by `offset`, then scaled by `factor`: [`Self::scale`] of a moved
+    /// copy, without that copy.
+    pub(crate) fn scale_at(&self, offset: Point<Pixels>, factor: f32) -> Path<ScaledPixels> {
+        let at = |position: Point<Pixels>| (position + offset).scale(factor);
+        Path {
+            id: self.id,
+            order: self.order,
+            bounds: Bounds {
+                origin: at(self.bounds.origin),
+                size: self.bounds.size.scale(factor),
+            },
+            content_mask: self.content_mask.scale(factor),
+            vertices: self
+                .vertices
+                .iter()
+                .map(|vertex| PathVertex {
+                    xy_position: at(vertex.xy_position),
+                    st_position: vertex.st_position,
+                    content_mask: vertex.content_mask.scale(factor),
+                })
+                .collect(),
+            start: at(self.start),
+            current: at(self.current),
+            contour_count: self.contour_count,
+            color: self.color,
+        }
+    }
+
     /// Scale this path by the given factor.
     pub fn scale(&self, factor: f32) -> Path<ScaledPixels> {
         Path {
@@ -1082,6 +1110,29 @@ impl PathVertex<Pixels> {
 mod tests {
     use super::*;
     use crate::{Point, Size};
+
+    #[test]
+    fn a_path_scaled_at_an_offset_is_its_moved_copy_scaled() {
+        let (x, y) = (Pixels(100.3), Pixels(-7.7));
+        let mut path = Path::new(point(Pixels(1.5), Pixels(2.)));
+        path.line_to(point(Pixels(9.), Pixels(2.25)));
+        path.curve_to(
+            point(Pixels(4.), Pixels(30.)),
+            point(Pixels(8.), Pixels(8.)),
+        );
+        let mut moved = path.clone();
+        for vertex in &mut moved.vertices {
+            vertex.xy_position = vertex.xy_position + point(x, y);
+        }
+        moved.bounds.origin = moved.bounds.origin + point(x, y);
+        let (at, moved) = (path.scale_at(point(x, y), 1.25), moved.scale(1.25));
+        assert_eq!(at.bounds, moved.bounds);
+        assert!(!at.vertices.is_empty());
+        for (a, b) in at.vertices.iter().zip(&moved.vertices) {
+            assert_eq!(a.xy_position, b.xy_position);
+            assert_eq!(a.st_position, b.st_position);
+        }
+    }
 
     fn sp(value: f32) -> ScaledPixels {
         ScaledPixels(value)

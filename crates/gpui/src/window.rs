@@ -3991,6 +3991,26 @@ impl Window {
             .insert_primitive(path.scale(scale_factor));
     }
 
+    /// Paint `path` moved by `offset`, as [`Self::paint_path`] would a moved copy: a shape
+    /// kept by its caller is drawn in many places without a copy for each.
+    ///
+    /// This method should only be called as part of the paint phase of element drawing.
+    pub fn paint_path_at(
+        &mut self,
+        path: &Path<Pixels>,
+        offset: Point<Pixels>,
+        color: impl Into<Background>,
+    ) {
+        self.invalidator.debug_assert_paint();
+
+        let scale_factor = self.scale_factor();
+        let color: Background = color.into();
+        let mut path = path.scale_at(offset, scale_factor);
+        path.content_mask = self.content_mask().scale(scale_factor);
+        path.color = color.opacity(self.element_opacity());
+        self.next_frame.scene.insert_primitive(path);
+    }
+
     /// Paint an underline into the scene for the next frame at the current z-index.
     ///
     /// This method should only be called as part of the paint phase of element drawing.
