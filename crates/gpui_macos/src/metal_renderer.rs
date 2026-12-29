@@ -8,7 +8,7 @@ use cocoa::{
 };
 use gpui::{
     AtlasTextureId, Background, Bounds, ContentMask, Corners, DevicePixels, FilterBoundary,
-    MonochromeSprite, PaintSurface, Path, Point, PolychromeSprite, PrimitiveBatch, Quad,
+    MonochromeSprite, PaintSurface, Point, PolychromeSprite, PrimitiveBatch, Quad, ScenePath,
     ScaledFilter, ScaledPixels, Scene, Shadow, Size, Surface, Underline, point, size,
 };
 
@@ -1305,7 +1305,7 @@ impl MetalRenderer {
 
     fn draw_paths_to_intermediate(
         &self,
-        paths: &[Path<ScaledPixels>],
+        paths: &[ScenePath],
         instance_buffer: &mut InstanceBuffer,
         instance_offset: &mut usize,
         viewport_size: Size<DevicePixels>,
@@ -1513,7 +1513,7 @@ impl MetalRenderer {
 
     fn draw_paths_from_intermediate(
         &self,
-        paths: &[Path<ScaledPixels>],
+        paths: &[ScenePath],
         instance_buffer: &mut InstanceBuffer,
         instance_offset: &mut usize,
         viewport_size: Size<DevicePixels>,

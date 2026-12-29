@@ -2,7 +2,7 @@ use crate::{CompositorGpuHint, WgpuAtlas, WgpuContext, WgpuDeviceRequirements};
 use bytemuck::{Pod, Zeroable};
 use gpui::{
     AtlasTextureId, BackdropFilter, Background, Bounds, DevicePixels, FilterBoundary, GpuSpecs,
-    MonochromeSprite, PaintSurface, Path, Point, PolychromeSprite, PrimitiveBatch, Quad,
+    MonochromeSprite, PaintSurface, Point, PolychromeSprite, PrimitiveBatch, Quad, ScenePath,
     ScaledFilter, ScaledPixels, Scene, Shadow, Size, SubpixelSprite, Underline,
     get_gamma_correction_ratios,
 };
@@ -2459,7 +2459,7 @@ impl WgpuRenderer {
 
     fn draw_paths_from_intermediate(
         &self,
-        paths: &[Path<ScaledPixels>],
+        paths: &[ScenePath],
         instance_offset: &mut u64,
         pass: &mut wgpu::RenderPass<'_>,
     ) -> bool {
@@ -2499,10 +2499,11 @@ impl WgpuRenderer {
     fn draw_paths_to_intermediate(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        paths: &[Path<ScaledPixels>],
+        paths: &[ScenePath],
         instance_offset: &mut u64,
     ) -> bool {
-        let mut vertices = Vec::new();
+        let count = paths.iter().map(|path| path.vertices.len()).sum();
+        let mut vertices = Vec::with_capacity(count);
         for path in paths {
             let bounds = path.clipped_bounds();
             vertices.extend(path.vertices.iter().map(|v| PathRasterizationVertex {

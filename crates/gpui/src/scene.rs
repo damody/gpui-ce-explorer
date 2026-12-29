@@ -9,13 +9,7 @@ use crate::{
     Point, Radians, ScaledFilter, ScaledPixels, Size, bounds_tree::BoundsTree, point,
 };
 use smallvec::SmallVec;
-use std::{
-    cell::RefCell,
-    fmt::Debug,
-    iter::Peekable,
-    ops::{Add, Range, Sub},
-    slice,
-};
+use std::{cell::RefCell, fmt::Debug, iter::Peekable, ops::Range, slice, sync::Arc};
 
 #[allow(non_camel_case_types, unused)]
 #[expect(missing_docs)]
@@ -32,7 +26,7 @@ pub struct Scene {
     layer_stack: Vec<DrawOrder>,
     pub shadows: Vec<Shadow>,
     pub quads: Vec<Quad>,
-    pub paths: Vec<Path<ScaledPixels>>,
+    pub paths: Vec<ScenePath>,
     pub underlines: Vec<Underline>,
     pub monochrome_sprites: Vec<MonochromeSprite>,
     pub subpixel_sprites: Vec<SubpixelSprite>,
@@ -185,7 +179,6 @@ impl Scene {
             }
             Primitive::Path(path) => {
                 path.order = order;
-                path.id = PathId(self.paths.len());
                 self.paths.push(path.clone());
             }
             Primitive::Underline(underline) => {
@@ -331,7 +324,7 @@ pub(crate) enum PaintOperation {
 pub enum Primitive {
     Shadow(Shadow),
     Quad(Quad),
-    Path(Path<ScaledPixels>),
+    Path(ScenePath),
     Underline(Underline),
     MonochromeSprite(MonochromeSprite),
     SubpixelSprite(SubpixelSprite),
@@ -387,7 +380,7 @@ struct BatchIterator<'a> {
     quads_start: usize,
     quads_iter: Peekable<slice::Iter<'a, Quad>>,
     paths_start: usize,
-    paths_iter: Peekable<slice::Iter<'a, Path<ScaledPixels>>>,
+    paths_iter: Peekable<slice::Iter<'a, ScenePath>>,
     underlines_start: usize,
     underlines_iter: Peekable<slice::Iter<'a, Underline>>,
     monochrome_sprites_start: usize,
@@ -1002,50 +995,31 @@ impl Path<Pixels> {
         }
     }
 
-    /// This path moved by `offset`, then scaled by `factor`: [`Self::scale`] of a moved
-    /// copy, without that copy.
-    pub(crate) fn scale_at(&self, offset: Point<Pixels>, factor: f32) -> Path<ScaledPixels> {
+    /// This path moved by `offset`, then scaled by `factor`, as the scene keeps it.
+    pub(crate) fn scale_at(
+        &self,
+        offset: Point<Pixels>,
+        factor: f32,
+        content_mask: ContentMask<ScaledPixels>,
+        color: Background,
+    ) -> ScenePath {
         let at = |position: Point<Pixels>| (position + offset).scale(factor);
-        Path {
-            id: self.id,
-            order: self.order,
+        ScenePath {
+            order: DrawOrder::default(),
             bounds: Bounds {
                 origin: at(self.bounds.origin),
                 size: self.bounds.size.scale(factor),
             },
-            content_mask: self.content_mask.scale(factor),
+            content_mask,
             vertices: self
                 .vertices
                 .iter()
                 .map(|vertex| PathVertex {
                     xy_position: at(vertex.xy_position),
                     st_position: vertex.st_position,
-                    content_mask: vertex.content_mask.scale(factor),
                 })
                 .collect(),
-            start: at(self.start),
-            current: at(self.current),
-            contour_count: self.contour_count,
-            color: self.color,
-        }
-    }
-
-    /// Scale this path by the given factor.
-    pub fn scale(&self, factor: f32) -> Path<ScaledPixels> {
-        Path {
-            id: self.id,
-            order: self.order,
-            bounds: self.bounds.scale(factor),
-            content_mask: self.content_mask.scale(factor),
-            vertices: self
-                .vertices
-                .iter()
-                .map(|vertex| vertex.scale(factor))
-                .collect(),
-            start: self.start.map(|start| start.scale(factor)),
-            current: self.current.scale(factor),
-            contour_count: self.contour_count,
-            color: self.color,
+            color,
         }
     }
 
@@ -1109,34 +1083,39 @@ impl Path<Pixels> {
         self.vertices.push(PathVertex {
             xy_position: xy.0,
             st_position: st.0,
-            content_mask: Default::default(),
         });
         self.vertices.push(PathVertex {
             xy_position: xy.1,
             st_position: st.1,
-            content_mask: Default::default(),
         });
         self.vertices.push(PathVertex {
             xy_position: xy.2,
             st_position: st.2,
-            content_mask: Default::default(),
         });
     }
 }
 
-impl<T> Path<T>
-where
-    T: Clone + Debug + Default + PartialEq + PartialOrd + Add<T, Output = T> + Sub<Output = T>,
-{
-    #[allow(unused)]
-    #[expect(missing_docs)]
-    pub fn clipped_bounds(&self) -> Bounds<T> {
+/// A path in a scene. The scene keeps it twice (to draw, and to replay what a kept view
+/// painted): its vertices are shared, a view of thousands of arrows has megabytes of them.
+#[derive(Clone, Debug)]
+#[expect(missing_docs)]
+pub struct ScenePath {
+    pub order: DrawOrder,
+    pub bounds: Bounds<ScaledPixels>,
+    pub content_mask: ContentMask<ScaledPixels>,
+    pub vertices: Arc<[PathVertex<ScaledPixels>]>,
+    pub color: Background,
+}
+
+impl ScenePath {
+    /// The part of its bounds that is shown.
+    pub fn clipped_bounds(&self) -> Bounds<ScaledPixels> {
         self.bounds.intersect(&self.content_mask.bounds)
     }
 }
 
-impl From<Path<ScaledPixels>> for Primitive {
-    fn from(path: Path<ScaledPixels>) -> Self {
+impl From<ScenePath> for Primitive {
+    fn from(path: ScenePath) -> Self {
         Primitive::Path(path)
     }
 }
@@ -1147,18 +1126,6 @@ impl From<Path<ScaledPixels>> for Primitive {
 pub struct PathVertex<P: Clone + Debug + Default + PartialEq> {
     pub xy_position: Point<P>,
     pub st_position: Point<f32>,
-    pub content_mask: ContentMask<P>,
-}
-
-#[expect(missing_docs)]
-impl PathVertex<Pixels> {
-    pub fn scale(&self, factor: f32) -> PathVertex<ScaledPixels> {
-        PathVertex {
-            xy_position: self.xy_position.scale(factor),
-            st_position: self.st_position,
-            content_mask: self.content_mask.scale(factor),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1237,24 +1204,23 @@ mod tests {
     }
 
     #[test]
-    fn a_path_scaled_at_an_offset_is_its_moved_copy_scaled() {
-        let (x, y) = (Pixels(100.3), Pixels(-7.7));
+    fn a_path_in_the_scene_is_moved_then_scaled() {
+        let offset = point(Pixels(100.3), Pixels(-7.7));
         let mut path = Path::new(point(Pixels(1.5), Pixels(2.)));
         path.line_to(point(Pixels(9.), Pixels(2.25)));
         path.curve_to(
             point(Pixels(4.), Pixels(30.)),
             point(Pixels(8.), Pixels(8.)),
         );
-        let mut moved = path.clone();
-        for vertex in &mut moved.vertices {
-            vertex.xy_position = vertex.xy_position + point(x, y);
-        }
-        moved.bounds.origin = moved.bounds.origin + point(x, y);
-        let (at, moved) = (path.scale_at(point(x, y), 1.25), moved.scale(1.25));
-        assert_eq!(at.bounds, moved.bounds);
-        assert!(!at.vertices.is_empty());
-        for (a, b) in at.vertices.iter().zip(&moved.vertices) {
-            assert_eq!(a.xy_position, b.xy_position);
+        let kept = path.scale_at(offset, 1.25, Default::default(), Default::default());
+        assert_eq!(
+            kept.bounds.origin,
+            (path.bounds.origin + offset).scale(1.25)
+        );
+        assert_eq!(kept.bounds.size, path.bounds.size.scale(1.25));
+        assert_eq!(kept.vertices.len(), path.vertices.len());
+        for (a, b) in kept.vertices.iter().zip(&path.vertices) {
+            assert_eq!(a.xy_position, (b.xy_position + offset).scale(1.25));
             assert_eq!(a.st_position, b.st_position);
         }
     }

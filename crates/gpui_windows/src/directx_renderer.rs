@@ -723,7 +723,7 @@ impl DirectXRenderer {
         )
     }
 
-    fn draw_paths_to_intermediate(&mut self, paths: &[Path<ScaledPixels>]) -> Result<()> {
+    fn draw_paths_to_intermediate(&mut self, paths: &[ScenePath]) -> Result<()> {
         if paths.is_empty() {
             return Ok(());
         }
@@ -794,7 +794,7 @@ impl DirectXRenderer {
         Ok(())
     }
 
-    fn draw_paths_from_intermediate(&mut self, paths: &[Path<ScaledPixels>]) -> Result<()> {
+    fn draw_paths_from_intermediate(&mut self, paths: &[ScenePath]) -> Result<()> {
         let Some(first_path) = paths.first() else {
             return Ok(());
         };
