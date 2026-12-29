@@ -39,6 +39,33 @@ pub struct Scene {
     pub surfaces: Vec<PaintSurface>,
     pub backdrop_filters: Vec<BackdropFilter>,
     pub filter_boundaries: Vec<FilterBoundary>,
+    /// [`sort_primitives`]' keys, kept between frames.
+    sort_keys: Vec<(u64, u32)>,
+}
+
+/// Sorts `items` by `key`, equal ones in the order they are in. The standard stable sort
+/// allocates room for the items themselves, megabytes for a frame of many quads, in
+/// every frame; here only small `keys` are sorted, in a buffer kept by the caller, and
+/// each item moves once.
+fn sort_primitives<T>(items: &mut [T], keys: &mut Vec<(u64, u32)>, key: impl Fn(&T) -> u64) {
+    keys.clear();
+    keys.extend(items.iter().zip(0..).map(|(item, at)| (key(item), at)));
+    if keys.is_sorted() {
+        return;
+    }
+    keys.sort_unstable();
+    // `keys[to].1` is where the item that goes to `to` is now: follow each cycle of moves.
+    for start in 0..items.len() {
+        let mut to = start;
+        loop {
+            let from = std::mem::replace(&mut keys[to].1, to as u32) as usize;
+            if from == start || from == to {
+                break;
+            }
+            items.swap(to, from);
+            to = from;
+        }
+    }
 }
 
 #[expect(missing_docs)]
@@ -84,6 +111,27 @@ impl Scene {
         self.primitive_bounds.set_order_floor(floor);
     }
 
+    /// The draw order of what is painted next, shown in `clipped_bounds`.
+    fn next_order(&mut self, clipped_bounds: Bounds<ScaledPixels>) -> DrawOrder {
+        match self.layer_stack.last() {
+            Some(&order) => order,
+            None => self.primitive_bounds.insert(clipped_bounds),
+        }
+    }
+
+    /// [`Self::insert_primitive`] of a quad, of which a frame can have tens of thousands:
+    /// it is not moved in and out of a [`Primitive`] on its way.
+    pub fn insert_quad(&mut self, mut quad: Quad) {
+        let clipped_bounds = quad.bounds.intersect(&quad.content_mask.bounds);
+        if clipped_bounds.is_empty() {
+            return;
+        }
+        quad.order = self.next_order(clipped_bounds);
+        self.quads.push(quad);
+        self.paint_operations
+            .push(PaintOperation::Primitive(Primitive::Quad(quad)));
+    }
+
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
         let mut primitive = primitive.into();
         let clipped_bounds = primitive
@@ -114,10 +162,7 @@ impl Scene {
             };
             self.primitive_bounds.insert_above_all(order_bounds)
         } else {
-            self.layer_stack
-                .last()
-                .copied()
-                .unwrap_or_else(|| self.primitive_bounds.insert(clipped_bounds))
+            self.next_order(clipped_bounds)
         };
         match &mut primitive {
             Primitive::Shadow(shadow) => {
@@ -185,16 +230,24 @@ impl Scene {
     }
 
     pub fn finish(&mut self) {
-        self.shadows.sort_by_key(|shadow| shadow.order);
-        self.quads.sort_by_key(|quad| quad.order);
-        self.paths.sort_by_key(|path| path.order);
-        self.underlines.sort_by_key(|underline| underline.order);
-        self.monochrome_sprites
-            .sort_by_key(|sprite| (sprite.order, sprite.tile.tile_id));
-        self.subpixel_sprites
-            .sort_by_key(|sprite| (sprite.order, sprite.tile.tile_id));
-        self.polychrome_sprites
-            .sort_by_key(|sprite| (sprite.order, sprite.tile.tile_id));
+        let keys = &mut self.sort_keys;
+        let with_tile =
+            |order: DrawOrder, tile: &AtlasTile| u64::from(order) << 32 | u64::from(tile.tile_id.0);
+        sort_primitives(&mut self.shadows, keys, |shadow| shadow.order.into());
+        sort_primitives(&mut self.quads, keys, |quad| quad.order.into());
+        sort_primitives(&mut self.paths, keys, |path| path.order.into());
+        sort_primitives(&mut self.underlines, keys, |underline| {
+            underline.order.into()
+        });
+        sort_primitives(&mut self.monochrome_sprites, keys, |sprite| {
+            with_tile(sprite.order, &sprite.tile)
+        });
+        sort_primitives(&mut self.subpixel_sprites, keys, |sprite| {
+            with_tile(sprite.order, &sprite.tile)
+        });
+        sort_primitives(&mut self.polychrome_sprites, keys, |sprite| {
+            with_tile(sprite.order, &sprite.tile)
+        });
         self.surfaces.sort_by_key(|surface| surface.order);
         self.backdrop_filters.sort_by_key(|filter| filter.order);
         // Markers normally get distinct, monotonically-increasing orders (children overlap
@@ -1109,7 +1162,61 @@ impl PathVertex<Pixels> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Point, Size};
+    use crate::{Point, Size, size};
+
+    #[test]
+    fn a_quad_inserted_directly_is_the_primitive_inserted() {
+        let quad = |x: f32, width: f32| Quad {
+            bounds: Bounds {
+                origin: point(sp(x), sp(0.)),
+                size: size(sp(width), sp(10.)),
+            },
+            content_mask: ContentMask {
+                bounds: Bounds {
+                    origin: point(sp(0.), sp(0.)),
+                    size: size(sp(100.), sp(100.)),
+                },
+            },
+            ..Default::default()
+        };
+        let (mut direct, mut general) = (Scene::default(), Scene::default());
+        // Overlapping, apart, outside of the mask, empty.
+        for quad in [
+            quad(0., 20.),
+            quad(10., 20.),
+            quad(50., 5.),
+            quad(200., 5.),
+            quad(1., 0.),
+        ] {
+            direct.insert_quad(quad);
+            general.insert_primitive(quad);
+        }
+        let seen = |scene: &Scene| -> Vec<_> {
+            let quads = scene.quads.iter();
+            quads.map(|q| (q.order, q.bounds.origin.x.0)).collect()
+        };
+        assert_eq!(seen(&direct), seen(&general));
+        assert_eq!(direct.quads.len(), 3);
+        assert_eq!(direct.len(), general.len());
+    }
+
+    #[test]
+    fn primitives_are_sorted_as_the_stable_sort_does() {
+        let mut keys = Vec::new();
+        let mut state = 7u32;
+        for (len, orders) in [(0, 1), (1, 1), (2, 2), (50, 1), (300, 7), (1000, 5000)] {
+            let mut items: Vec<(u32, u32)> = (0..len)
+                .map(|at| {
+                    state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                    ((state >> 8) % orders, at)
+                })
+                .collect();
+            let mut expected = items.clone();
+            expected.sort_by_key(|item| item.0);
+            sort_primitives(&mut items, &mut keys, |item| item.0.into());
+            assert_eq!(items, expected);
+        }
+    }
 
     #[test]
     fn a_path_scaled_at_an_offset_is_its_moved_copy_scaled() {
