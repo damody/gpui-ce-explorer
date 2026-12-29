@@ -983,6 +983,12 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// Registers listeners that were made once, instead of making each again per frame.
+    fn shared_actions(mut self, actions: SharedActions) -> Self {
+        self.interactivity().shared_actions = actions;
+        self
+    }
+
     /// Bind the given callback to an action dispatch, based on a dynamic action parameter
     /// instead of a type parameter. Useful for component libraries that want to expose
     /// action bindings to their users.
@@ -1482,6 +1488,33 @@ pub(crate) type ModifiersChangedListener =
 pub(crate) type ActionListener =
     Box<dyn Fn(&dyn Any, DispatchPhase, &mut Window, &mut App) + 'static>;
 
+/// Bubble-phase action listeners made once and registered in every frame, for an element
+/// with many of them that do not change ([`InteractiveElement::shared_actions`]).
+#[derive(Clone, Default)]
+pub struct SharedActions(Rc<Vec<(TypeId, SharedActionListener)>>);
+
+pub(crate) type SharedActionListener = Rc<dyn Fn(&dyn Any, DispatchPhase, &mut Window, &mut App)>;
+
+impl SharedActions {
+    /// Adds a listener, as [`InteractiveElement::on_action`] would.
+    pub fn on_action<A: Action>(
+        mut self,
+        listener: impl Fn(&A, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        let listeners = Rc::get_mut(&mut self.0).expect("shared before the last listener");
+        listeners.push((
+            TypeId::of::<A>(),
+            Rc::new(move |action, phase, window, cx| {
+                let action = action.downcast_ref().unwrap();
+                if phase == DispatchPhase::Bubble {
+                    (listener)(action, window, cx)
+                }
+            }),
+        ));
+        self
+    }
+}
+
 /// Construct a new [`Div`] element
 #[track_caller]
 pub fn div() -> Div {
@@ -1827,6 +1860,7 @@ pub struct Interactivity {
     pub(crate) key_up_listeners: Vec<KeyUpListener>,
     pub(crate) modifiers_changed_listeners: Vec<ModifiersChangedListener>,
     pub(crate) action_listeners: Vec<(TypeId, ActionListener)>,
+    pub(crate) shared_actions: SharedActions,
     pub(crate) drop_listeners: Vec<(TypeId, DropListener)>,
     pub(crate) can_drop_predicate: Option<CanDropPredicate>,
     pub(crate) click_listeners: Vec<ClickListener>,
@@ -1906,21 +1940,23 @@ impl Interactivity {
         f: impl FnOnce(Style, &mut Window, &mut App) -> LayoutId,
     ) -> LayoutId {
         #[cfg(any(feature = "inspector", debug_assertions))]
-        window.with_inspector_state(
-            _inspector_id,
-            cx,
-            |inspector_state: &mut Option<DivInspectorState>, _window| {
-                if let Some(inspector_state) = inspector_state {
-                    self.base_style = inspector_state.base_style.clone();
-                } else {
-                    *inspector_state = Some(DivInspectorState {
-                        base_style: self.base_style.clone(),
-                        bounds: Default::default(),
-                        content_size: Default::default(),
-                    })
-                }
-            },
-        );
+        if _inspector_id.is_some() {
+            window.with_inspector_state(
+                _inspector_id,
+                cx,
+                |inspector_state: &mut Option<DivInspectorState>, _window| {
+                    if let Some(inspector_state) = inspector_state {
+                        self.base_style = inspector_state.base_style.clone();
+                    } else {
+                        *inspector_state = Some(DivInspectorState {
+                            base_style: self.base_style.clone(),
+                            bounds: Default::default(),
+                            content_size: Default::default(),
+                        })
+                    }
+                },
+            );
+        }
 
         window.with_optional_element_state::<InteractiveElementState, _>(
             global_id,
@@ -2859,6 +2895,8 @@ impl Interactivity {
         for (action_type, listener) in action_listeners {
             window.on_action(action_type, listener)
         }
+
+        window.on_shared_actions(&self.shared_actions.0);
     }
 
     fn paint_hover_group_handler(&self, window: &mut Window, cx: &mut App) {
@@ -4092,5 +4130,46 @@ mod tests {
         drop(active_tooltip);
 
         assert!(weak_active_tooltip.upgrade().is_none());
+    }
+
+    crate::actions!(shared_actions_test, [CountedAction]);
+
+    struct SharedActionsView {
+        focus: FocusHandle,
+        actions: SharedActions,
+    }
+
+    impl Render for SharedActionsView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .track_focus(&self.focus)
+                .shared_actions(self.actions.clone())
+        }
+    }
+
+    #[test]
+    fn shared_actions_are_dispatched_in_every_frame() {
+        let mut test_app = TestAppContext::single();
+        let count = Rc::new(std::cell::Cell::new(0));
+        let counted = count.clone();
+        let window = test_app.add_window(move |window, cx| {
+            let focus = cx.focus_handle();
+            window.focus(&focus, cx);
+            let actions = SharedActions::default()
+                .on_action(move |_: &CountedAction, _, _| counted.set(counted.get() + 1));
+            SharedActionsView { focus, actions }
+        });
+        for frame in 1..=2 {
+            test_app
+                .update_window(window.into(), |_, window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear();
+                })
+                .unwrap();
+            test_app.dispatch_action(window.into(), CountedAction);
+            test_app.run_until_parked();
+            assert_eq!(count.get(), frame);
+        }
     }
 }

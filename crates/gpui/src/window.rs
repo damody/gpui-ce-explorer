@@ -5788,6 +5788,20 @@ impl Window {
             .on_action(action_type, Rc::new(listener));
     }
 
+    /// Registers listeners shared between frames on the current node ([`crate::SharedActions`]).
+    pub(crate) fn on_shared_actions(
+        &mut self,
+        listeners: &[(TypeId, crate::SharedActionListener)],
+    ) {
+        self.invalidator.debug_assert_paint();
+
+        for (action_type, listener) in listeners {
+            self.next_frame
+                .dispatch_tree
+                .on_action(*action_type, listener.clone());
+        }
+    }
+
     /// Register a capturing action listener on this node for the next frame if the condition is true.
     /// The type of action is determined by the first parameter of the given listener. When the next
     /// frame is rendered the listener will be cleared.
@@ -5978,6 +5992,12 @@ impl Window {
             Some(_) => None,
         };
         self.refresh();
+    }
+
+    /// Whether the inspector is open in this window.
+    #[cfg(any(feature = "inspector", debug_assertions))]
+    pub(crate) fn has_inspector(&self) -> bool {
+        self.inspector.is_some()
     }
 
     /// Returns true if the window is in inspector mode.

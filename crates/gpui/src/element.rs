@@ -399,7 +399,13 @@ impl<E: Element> Drawable<E> {
                 let inspector_id;
                 #[cfg(any(feature = "inspector", debug_assertions))]
                 {
-                    inspector_id = self.element.source_location().map(|source| {
+                    // Ids are for the open inspector only: they cost three allocations
+                    // for every element of every frame.
+                    let source = window
+                        .has_inspector()
+                        .then(|| self.element.source_location())
+                        .flatten();
+                    inspector_id = source.map(|source| {
                         let path = crate::InspectorElementPath {
                             global_id: GlobalElementId(Arc::from(&*window.element_id_stack)),
                             source_location: source,
