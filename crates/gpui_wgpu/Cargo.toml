@@ -27,6 +27,7 @@ log.workspace = true
 parking_lot.workspace = true
 profiling.workspace = true
 raw-window-handle = "0.6"
+seahash = "4.1"
 smallvec.workspace = true
 swash = "0.2.6"
 unicode-segmentation.workspace = true

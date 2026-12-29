@@ -10,6 +10,7 @@ use crate::{
 };
 use smallvec::SmallVec;
 use std::{
+    cell::RefCell,
     fmt::Debug,
     iter::Peekable,
     ops::{Add, Range, Sub},
@@ -39,33 +40,42 @@ pub struct Scene {
     pub surfaces: Vec<PaintSurface>,
     pub backdrop_filters: Vec<BackdropFilter>,
     pub filter_boundaries: Vec<FilterBoundary>,
-    /// [`sort_primitives`]' keys, kept between frames.
-    sort_keys: Vec<(u64, u32)>,
 }
 
-/// Sorts `items` by `key`, equal ones in the order they are in. The standard stable sort
-/// allocates room for the items themselves, megabytes for a frame of many quads, in
-/// every frame; here only small `keys` are sorted, in a buffer kept by the caller, and
-/// each item moves once.
-fn sort_primitives<T>(items: &mut [T], keys: &mut Vec<(u64, u32)>, key: impl Fn(&T) -> u64) {
-    keys.clear();
-    keys.extend(items.iter().zip(0..).map(|(item, at)| (key(item), at)));
-    if keys.is_sorted() {
+thread_local! {
+    /// The buffers of [`sort_quads`], shared by the scenes of every window.
+    static SORT_BUFFERS: RefCell<(Vec<u32>, Vec<Quad>)> = const { RefCell::new((Vec::new(), Vec::new())) };
+}
+
+/// Sorts `quads` by draw order, equal ones in the order they are in: a counting sort, as
+/// the tens of thousands of quads of a frame have few orders, small numbers. The
+/// standard stable sort allocates megabytes for them in every frame.
+fn sort_quads(quads: &mut Vec<Quad>) {
+    if quads.is_sorted_by_key(|quad| quad.order) {
         return;
     }
-    keys.sort_unstable();
-    // `keys[to].1` is where the item that goes to `to` is now: follow each cycle of moves.
-    for start in 0..items.len() {
-        let mut to = start;
-        loop {
-            let from = std::mem::replace(&mut keys[to].1, to as u32) as usize;
-            if from == start || from == to {
-                break;
+    SORT_BUFFERS.with_borrow_mut(|(starts, sorted)| {
+        // Where the next quad of each order goes.
+        starts.clear();
+        for quad in quads.iter() {
+            let order = quad.order as usize;
+            if order >= starts.len() {
+                starts.resize(order + 1, 0);
             }
-            items.swap(to, from);
-            to = from;
+            starts[order] += 1;
         }
-    }
+        let mut start = 0;
+        for next in starts.iter_mut() {
+            start += std::mem::replace(next, start);
+        }
+        sorted.resize(quads.len(), Quad::default());
+        for quad in quads.iter() {
+            let next = &mut starts[quad.order as usize];
+            sorted[*next as usize] = *quad;
+            *next += 1;
+        }
+        std::mem::swap(quads, sorted);
+    });
 }
 
 #[expect(missing_docs)]
@@ -230,24 +240,16 @@ impl Scene {
     }
 
     pub fn finish(&mut self) {
-        let keys = &mut self.sort_keys;
-        let with_tile =
-            |order: DrawOrder, tile: &AtlasTile| u64::from(order) << 32 | u64::from(tile.tile_id.0);
-        sort_primitives(&mut self.shadows, keys, |shadow| shadow.order.into());
-        sort_primitives(&mut self.quads, keys, |quad| quad.order.into());
-        sort_primitives(&mut self.paths, keys, |path| path.order.into());
-        sort_primitives(&mut self.underlines, keys, |underline| {
-            underline.order.into()
-        });
-        sort_primitives(&mut self.monochrome_sprites, keys, |sprite| {
-            with_tile(sprite.order, &sprite.tile)
-        });
-        sort_primitives(&mut self.subpixel_sprites, keys, |sprite| {
-            with_tile(sprite.order, &sprite.tile)
-        });
-        sort_primitives(&mut self.polychrome_sprites, keys, |sprite| {
-            with_tile(sprite.order, &sprite.tile)
-        });
+        self.shadows.sort_by_key(|shadow| shadow.order);
+        sort_quads(&mut self.quads);
+        self.paths.sort_by_key(|path| path.order);
+        self.underlines.sort_by_key(|underline| underline.order);
+        self.monochrome_sprites
+            .sort_by_key(|sprite| (sprite.order, sprite.tile.tile_id));
+        self.subpixel_sprites
+            .sort_by_key(|sprite| (sprite.order, sprite.tile.tile_id));
+        self.polychrome_sprites
+            .sort_by_key(|sprite| (sprite.order, sprite.tile.tile_id));
         self.surfaces.sort_by_key(|surface| surface.order);
         self.backdrop_filters.sort_by_key(|filter| filter.order);
         // Markers normally get distinct, monotonically-increasing orders (children overlap
@@ -1201,20 +1203,36 @@ mod tests {
     }
 
     #[test]
-    fn primitives_are_sorted_as_the_stable_sort_does() {
-        let mut keys = Vec::new();
+    fn quads_are_sorted_as_the_stable_sort_does() {
         let mut state = 7u32;
-        for (len, orders) in [(0, 1), (1, 1), (2, 2), (50, 1), (300, 7), (1000, 5000)] {
-            let mut items: Vec<(u32, u32)> = (0..len)
+        for (len, orders) in [
+            (0, 1),
+            (1, 1),
+            (2, 2),
+            (50, 1),
+            (300, 7),
+            (20, 3),
+            (1000, 5000),
+        ] {
+            let mut quads: Vec<Quad> = (0..len)
                 .map(|at| {
                     state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-                    ((state >> 8) % orders, at)
+                    let mut quad = Quad::default();
+                    quad.order = (state >> 8) % orders;
+                    quad.bounds.origin.x = sp(at as f32);
+                    quad
                 })
                 .collect();
-            let mut expected = items.clone();
-            expected.sort_by_key(|item| item.0);
-            sort_primitives(&mut items, &mut keys, |item| item.0.into());
-            assert_eq!(items, expected);
+            let mut expected = quads.clone();
+            expected.sort_by_key(|quad| quad.order);
+            sort_quads(&mut quads);
+            let seen = |quads: &[Quad]| -> Vec<_> {
+                quads
+                    .iter()
+                    .map(|q| (q.order, q.bounds.origin.x.0))
+                    .collect()
+            };
+            assert_eq!(seen(&quads), seen(&expected));
         }
     }
 

@@ -2745,6 +2745,7 @@ dependencies = [
  "pollster 0.4.0",
  "profiling",
  "raw-window-handle",
+ "seahash",
  "smallvec",
  "swash",
  "unicode-segmentation",

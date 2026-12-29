@@ -23,15 +23,14 @@ fn max_blur_radius(filters: &[ScaledFilter]) -> f32 {
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::hash::{Hash, Hasher};
 use std::num::NonZeroU64;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 fn instance_data_signature(data: &[u8]) -> (u64, u64) {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    data.hash(&mut hasher);
-    ((data.len() as u64).max(16), hasher.finish())
+    // Megabytes in a frame of many quads: not the standard library's hash, made to
+    // withstand hostile keys.
+    ((data.len() as u64).max(16), seahash::hash(data))
 }
 
 /// Cache of buffer ranges keyed by start offset, valued by (size, hash).
