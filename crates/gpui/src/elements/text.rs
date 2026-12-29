@@ -710,8 +710,8 @@ impl TextLayout {
         runs: &'runs [TextRun],
         cx: &mut App,
     ) -> (SharedString, Cow<'runs, [TextRun]>) {
-        let mut line_wrapper = cx.text_system().line_wrapper(text_style.font(), font_size);
         if truncation.width.is_some() {
+            let mut line_wrapper = cx.text_system().line_wrapper(text_style.font(), font_size);
             if let Some(max_lines) = text_style.line_clamp
                 && let Some(wrap_width) = wrap_width
             {
@@ -752,10 +752,9 @@ impl TextLayout {
                 .to_pixels(font_size.into(), window.rem_size()),
         );
 
-        let runs = if let Some(runs) = runs {
-            runs
-        } else {
-            vec![text_style.to_run(text.len())]
+        let runs: SmallVec<[TextRun; 1]> = match runs {
+            Some(runs) => runs.into(),
+            None => [text_style.to_run(text.len())].into_iter().collect(),
         };
         window.request_measured_layout(Default::default(), {
             let element_state = self.clone();
