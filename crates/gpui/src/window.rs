@@ -1013,6 +1013,9 @@ pub struct Window {
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
+    /// The last mask [`Self::snapped_content_mask`] was asked for: its bounds, the scale
+    /// factor and the result. Most primitives have the mask of the one before.
+    snapped_mask: Cell<Option<(Bounds<Pixels>, f32, Bounds<ScaledPixels>)>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     pub(crate) image_cache_stack: Vec<AnyImageCache>,
     pub(crate) rendered_frame: Frame,
@@ -1717,6 +1720,7 @@ impl Window {
             rendered_entity_stack: Vec::new(),
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
+            snapped_mask: Cell::new(None),
             element_opacity: 1.0,
             requested_autoscroll: None,
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
@@ -2640,9 +2644,16 @@ impl Window {
 
     #[inline]
     fn snapped_content_mask(&self) -> ContentMask<ScaledPixels> {
-        ContentMask {
-            bounds: self.cover_bounds(self.content_mask().bounds),
-        }
+        let (mask, scale_factor) = (self.content_mask().bounds, self.scale_factor());
+        let bounds = match self.snapped_mask.get() {
+            Some((last, scale, snapped)) if last == mask && scale == scale_factor => snapped,
+            _ => {
+                let snapped = self.cover_bounds(mask);
+                self.snapped_mask.set(Some((mask, scale_factor, snapped)));
+                snapped
+            }
+        };
+        ContentMask { bounds }
     }
 
     /// Call to prevent the default action of an event. Currently only used to prevent

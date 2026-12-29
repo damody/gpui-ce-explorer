@@ -128,7 +128,15 @@ pub(crate) fn atomic_incr_if_not_zero(counter: &AtomicUsize) -> usize {
 /// Rounds to the nearest integer with 0.5 ties toward zero.
 #[inline]
 pub(crate) fn round_half_toward_zero(value: f32) -> f32 {
-    (value.abs() - 0.5).ceil().copysign(value)
+    let below = value.abs() - 0.5;
+    // `ceil` is a call into libm on a baseline x86-64: every edge of every quad made it.
+    let ceil = if below < 8_388_608.0 {
+        let whole = below as i32 as f32;
+        if whole < below { whole + 1.0 } else { whole }
+    } else {
+        below.ceil()
+    };
+    ceil.copysign(value)
 }
 
 #[inline]
@@ -181,6 +189,17 @@ mod tests {
         assert_eq!(round_half_toward_zero(1.4999), 1.0);
         assert_eq!(round_half_toward_zero(-1.5001), -2.0);
         assert_eq!(round_half_toward_zero(-1.4999), -1.0);
+
+        // As the plain formula, bit for bit, at every size
+        let mut value = 0.013f32;
+        while value < 1e12 {
+            for value in [value, -value, value.round(), value.floor() + 0.5] {
+                let plain = (value.abs() - 0.5).ceil().copysign(value);
+                assert_eq!(round_half_toward_zero(value).to_bits(), plain.to_bits());
+            }
+            value *= 1.0137;
+        }
+        assert!(round_half_toward_zero(f32::NAN).is_nan());
 
         // Integers are unchanged
         assert_eq!(round_half_toward_zero(0.0), 0.0);
